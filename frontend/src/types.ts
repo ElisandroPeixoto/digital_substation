@@ -148,6 +148,9 @@ export interface IoData {
   status: { enabled: boolean; alarm: boolean; mode: boolean; ports: Record<string, boolean> }
 }
 
+/** SEL-787: disjuntor simulado de um enrolamento. */
+export interface WindingBreaker { n: number; state: string; closed: boolean; operations: number; trip_vars: string[]; close_vars: string[]; status_var: string }
+
 export interface PanelData {
   model?: string
   io?: IoData | null
@@ -157,7 +160,7 @@ export interface PanelData {
   speed: number
   panel: PanelSnapshot
   breaker: { state: string; closed: boolean; operations: number; trip_vars?: string[]; close_vars?: string[]; status_var?: string;
-    auto_trip?: string[]; auto_close?: string[]; auto_status?: string }
+    auto_trip?: string[]; auto_close?: string[]; auto_status?: string; windings?: WindingBreaker[] | null }
   status: { group: number; trip: number; close: number; cf: number; recloser: string; shot: number; unresolved: number }
   sim: SimConfig
   systemlab?: { linked: boolean; isolated: boolean }   // relé alimentado pelo SystemLab / isolado pelo usuário

@@ -118,9 +118,9 @@ Decisões que afetam o comportamento (verificar contra relé real se possível):
 - `SimConfig.analog_on` (padrão DESLIGADO: a simulação inicia sem corrente nem tensão): chave "Injeção analógica" no cartão Medição da tela inicial; desligada = correntes e tensões
   zero no relé (`fieldsim.phasors`). A **janela de injeção só edita valores**: a falta (`POST/DELETE /fault`, presets) segue na API e nos
   testes, mas **não tem controle na UI** (decisão do usuário).
-- `SimConfig.breaker_auto` = **Simular disjuntor** (padrão ligado; chave no cartão Disjuntor (campo), no 787 em Entradas digitais): a entrada de
-  estado segue o disjuntor; desligado, não há disjuntor (bobinas não movem nada, entrada livre, `breaker_closed = null` para o SystemLab).
-  `POST /breaker` move o disjuntor físico.
+- `SimConfig.breaker_auto` = **Simular disjuntor** (padrão ligado; chave no cartão Disjuntor (campo), também no 787): a entrada de
+  estado segue o disjuntor; desligado, não há disjuntor (posição desconsiderada: corrente não é zerada, `FieldSim.conducting()`; bobinas não movem nada,
+  entrada livre, `breaker_closed = null` para o SystemLab). `POST /breaker` move o disjuntor físico (`winding` = enrolamento no 787).
 - Textos centrais dos botões PB1–PB8 são só de UI (`localStorage`, chave `sel751.pbtitles.<relay_id>`); coluna esquerda = PB5–PB8,
   direita = PB1–PB4.
 - Medidas: `IN` = soma fasorial ÷ `CTRN`, `IG` = soma fasorial ÷ `CTR`; pickups em A **secundários** (primário ÷ CTR); `VNOM`×`PTR` = tensão L-L primária.
@@ -133,7 +133,7 @@ demanda, `79SKP/79SEQ/79DLS/79CLSD`, menu completo do display, pilha DNP3 em red
 
 ## Convenções e cuidados
 
-- **Versão** (semântica, atual 1.1.0): `frontend/package.json` (injetada pelo Vite em `eclipse/version.ts`, mostrada no Sobre com
+- **Versão** (semântica, atual 1.1.1): `frontend/package.json` (injetada pelo Vite em `eclipse/version.ts`, mostrada no Sobre com
   data/commit da compilação; o histórico fica numa página separada, `#/about/versoes`), `backend/app/version.py`, `CHANGELOG.md` e
   `docs/historico-versoes.md`; ao lançar versão, atualize os quatro e `VERSION_HISTORY` (`test_version.py` confere).
 

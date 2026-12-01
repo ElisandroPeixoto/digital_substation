@@ -130,7 +130,7 @@ class Relay787Engine(RelayEngine):
         i1, _ = self.field.phasors()
         prim = {1: [i1["A"], i1["B"], i1["C"]]}
         for n in (2, 3, 4):
-            if on and self.wfield(n).breaker.closed:
+            if on and self.wfield(n).conducting():
                 prim[n] = [cmath.rect(getattr(cfg, f"w{n}i{p}_mag"), math.radians(getattr(cfg, f"w{n}i{p}_ang"))) for p in "abc"]
             else:
                 prim[n] = [0j, 0j, 0j]
@@ -221,6 +221,8 @@ class Relay787Engine(RelayEngine):
         v["CLOSE"] = 1.0 if any_close else 0.0
 
     def _breaker_stage(self, dt: float) -> None:
+        if not self.field.cfg.breaker_auto:            # sem simulação do disjuntor: as bobinas não movem nada
+            return
         v = self.vals
         for n in range(1, 5):
             trip_coil = any(v.get(k, 0.0) for k in self.coils[n]["trip"])
@@ -235,6 +237,18 @@ class Relay787Engine(RelayEngine):
         self.field.force_position(closed)
         self.vals["CLOSE1"] = 0.0
         self._close_t[1] = 0.0
+
+    def breaker_windings(self) -> list[dict]:
+        """Disjuntor de cada enrolamento com bobina ou entrada de estado (para o cartão Disjuntor (campo))."""
+        out = []
+        for n in range(1, 5):
+            c = self.coils[n]
+            if n > 1 and not (c["trip"] or c["close"] or n in self.bk_inputs):
+                continue
+            bk = self.wfield(n).breaker
+            out.append({"n": n, "state": bk.state(), "closed": bk.closed, "operations": bk.open_count,
+                        "trip_vars": list(c["trip"]), "close_vars": list(c["close"]), "status_var": self.bk_inputs.get(n, "")})
+        return out
 
     def set_winding_breaker(self, n: int, closed: bool) -> None:
         """Manobra local do disjuntor do enrolamento n (n = 1 a 4)."""

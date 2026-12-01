@@ -111,6 +111,7 @@ class FaultBody(BaseModel):
 
 class BreakerBody(BaseModel):
     closed: bool
+    winding: int | None = None          # SEL-787: disjuntor do enrolamento n (1 a 4); omitido = enrolamento 1
 
 
 class PresetBody(BaseModel):
@@ -451,7 +452,8 @@ async def get_panel(sid: str) -> dict:
         "breaker": {"state": bk.state(), "closed": bk.closed, "operations": bk.open_count,
                     # variáveis em uso e as deduzidas dos ajustes (mostradas como padrão no cartão Disjuntor (campo))
                     "trip_vars": eng.trip_outs, "close_vars": eng.close_outs, "status_var": eng.bk_input,
-                    "auto_trip": eng.auto_trip_outs, "auto_close": eng.auto_close_outs, "auto_status": eng.auto_bk_input},
+                    "auto_trip": eng.auto_trip_outs, "auto_close": eng.auto_close_outs, "auto_status": eng.auto_bk_input,
+                    "windings": eng.breaker_windings() if eng.model == "787" else None},
         "status": {
             "group": eng.group, "trip": eng.b("TRIP"), "close": eng.b("CLOSE"), "cf": eng.b("CF"),
             "recloser": eng.rc.state if eng.vals.get("79RS", 0) + eng.vals.get("79CY", 0) + eng.vals.get("79LO", 0) else "-",
@@ -531,6 +533,11 @@ async def clear_forces(sid: str) -> dict:
 async def force_breaker(sid: str, body: BreakerBody) -> dict:
     """Move o disjuntor "no campo" (posição física), independente do modo da entrada 52A."""
     eng = _session(sid).engine
+    if body.winding and body.winding != 1:
+        if eng.model != "787" or not 2 <= body.winding <= 4:
+            raise HTTPException(400, "Enrolamento inválido")
+        eng.set_winding_breaker(body.winding, body.closed)
+        return {"closed": eng.wfield(body.winding).breaker.closed}
     eng.local_breaker(body.closed)
     return {"closed": eng.field.breaker.closed}
 

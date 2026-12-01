@@ -4,6 +4,11 @@ Versionamento semântico (`MAIOR.MENOR.CORREÇÃO`). O mesmo histórico aparece 
 versões** (`#/about/versoes`, lista `VERSION_HISTORY` em `frontend/src/eclipse/version.ts`) e no `CHANGELOG.md` da raiz.
 Ao lançar uma versão, atualize os três (o teste `backend/tests/test_version.py` confere).
 
+## 1.1.1 – 2026-12-01
+
+- DigitalRelay: no cartão Disjuntor (campo) do SEL-787, chave Simular disjuntor (no lugar da opção "Simular o estado do disjuntor automaticamente" das Entradas digitais), com estado, operações e manobra do disjuntor de cada enrolamento.
+- DigitalRelay: com Simular disjuntor desligado, a posição do disjuntor é desconsiderada na simulação (as correntes injetadas chegam sempre ao relé, mesmo após um trip), no SEL-751, SEL-311C e SEL-787.
+
 ## 1.1.0 – 2026-11-27
 
 - DigitalRelay: novo modelo SEL-311C (proteção de linha: distância mho/quadrilateral, 50/67/51, direcionais 32Q/32G/32P, LOP, SOTF, religamento 79), com frontal próprio e uso no SystemLab, SCADA, IEC61850 e MBitConfig.

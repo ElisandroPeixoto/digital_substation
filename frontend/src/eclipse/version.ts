@@ -14,6 +14,14 @@ export interface VersionEntry { version: string; date: string; notes: string[] }
 /** Histórico de versões (mais recente primeiro), mostrado na página #/about/versoes. */
 export const VERSION_HISTORY: VersionEntry[] = [
   {
+    version: '1.1.1',
+    date: '2026-12-01',
+    notes: [
+      'DigitalRelay: no cartão Disjuntor (campo) do SEL-787, chave Simular disjuntor (no lugar da opção "Simular o estado do disjuntor automaticamente" das Entradas digitais), com estado, operações e manobra do disjuntor de cada enrolamento.',
+      'DigitalRelay: com Simular disjuntor desligado, a posição do disjuntor é desconsiderada na simulação (as correntes injetadas chegam sempre ao relé, mesmo após um trip), no SEL-751, SEL-311C e SEL-787.',
+    ],
+  },
+  {
     version: '1.1.0',
     date: '2026-11-27',
     notes: [

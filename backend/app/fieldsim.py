@@ -123,23 +123,29 @@ class FieldSim:
         self.breaker = Breaker()
 
     # ------------------------------------------------------------ fasores
+    def conducting(self) -> bool:
+        """Há corrente no circuito? Com "Simular disjuntor" desligado não há disjuntor: a posição guardada é ignorada."""
+        return self.breaker.closed or not self.cfg.breaker_auto
+
     def phasors(self, ignore_switch: bool = False):
         """Retorna (I, V) como dicts de complexos em valores primários. `ignore_switch`: ignora a chave de injeção (valores ajustados, só para exibição).
 
         Base = fasores injetados pelo usuário. Uma falta ativa (com o disjuntor fechado) substitui
-        as correntes das fases envolvidas e afunda as tensões. Disjuntor aberto = corrente zero.
+        as correntes das fases envolvidas e afunda as tensões. Disjuntor aberto = corrente zero
+        (só com "Simular disjuntor" ligado; desligado, a posição do disjuntor é desconsiderada).
         """
         cfg = self.cfg
         if not cfg.analog_on and not ignore_switch:
             return {ph: 0j for ph in "ABC"}, {ph: 0j for ph in "ABC"}
-        faulted = self.breaker.closed and cfg.fault_type in _FAULT_PHASORS
+        conducting = self.conducting()
+        faulted = conducting and cfg.fault_type in _FAULT_PHASORS
         sag = _SAG.get(cfg.fault_type or "", {}) if faulted else {}
         V = {}
         I = {}
         for ph in "ABC":
             k = ph.lower()
             V[ph] = cmath.rect(getattr(cfg, f"v{k}_mag") * sag.get(ph, 1.0), math.radians(getattr(cfg, f"v{k}_ang")))
-            if self.breaker.closed:
+            if conducting:
                 I[ph] = cmath.rect(getattr(cfg, f"i{k}_mag"), math.radians(getattr(cfg, f"i{k}_ang")))
             else:
                 I[ph] = 0j

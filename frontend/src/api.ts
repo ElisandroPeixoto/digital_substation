@@ -76,7 +76,7 @@ export const api = {
       .catch(() => undefined)
     return buttonChain
   },
-  forceBreaker: (sid: string, closed: boolean) => req('POST', `/sessions/${sid}/breaker`, { closed }),
+  forceBreaker: (sid: string, closed: boolean, winding?: number) => req('POST', `/sessions/${sid}/breaker`, { closed, winding }),
   bit: (sid: string, name: string, mode: 'set' | 'clear' | 'toggle' | 'pulse' | 'watch') => req('POST', `/sessions/${sid}/bits`, { name, mode }),
   setInput: (sid: string, name: string, value: boolean) => req('POST', `/sessions/${sid}/inputs`, { name, value }),
   sim: (sid: string, patch: Partial<SimConfig>) => req<SimConfig>('POST', `/sessions/${sid}/sim`, { patch }),

@@ -54,17 +54,41 @@ export function TestBench({ sid, info, data, texts }: Props) {
     <div className="bench">
       {err && <div className="alert">{err}</div>}
 
-      {info.model !== '787' && info.model !== '2440' && <section className="card">
+      {info.model !== '2440' && <section className="card">
         <h3>Disjuntor (campo)</h3>
         <div className="row wrap bk-auto">
           <Toggle
             checked={sim.breaker_auto}
             onChange={(v) => patch({ breaker_auto: v })}
             label="Simular disjuntor"
-            hint="Ligado: as variáveis de abertura/fechamento movem o disjuntor e a entrada de estado acompanha a posição (também no SystemLab). Desligado: não há disjuntor; a entrada de estado fica livre em Entradas digitais."
+            hint="Ligado: as variáveis de abertura/fechamento movem o disjuntor, a entrada de estado acompanha a posição e disjuntor aberto = corrente zero (também no SystemLab). Desligado: não há disjuntor; a posição é desconsiderada na simulação e a entrada de estado fica livre em Entradas digitais."
           />
         </div>
-        {sim.breaker_auto ? (
+        {sim.breaker_auto && info.model === '787' ? (
+          <>
+            {(data.breaker.windings ?? []).map((w) => (
+              <div key={w.n}>
+                <div className="row">
+                  <b className="mono">W{w.n}</b>
+                  <span className={`bk bk-${w.state}`}>{BK_LABEL[w.state] ?? w.state}</span>
+                  <span className="muted">{w.operations} operações</span>
+                  <span className="spacer" />
+                  <button onClick={() => run(api.forceBreaker(sid, false, w.n))}>Abrir (campo)</button>
+                  <button onClick={() => run(api.forceBreaker(sid, true, w.n))}>Fechar (campo)</button>
+                </div>
+                <p className="hint">
+                  Abre por <b className="mono">{w.trip_vars.join(', ') || '–'}</b>, fecha por <b className="mono">{w.close_vars.join(', ') || '–'}</b>,
+                  estado em <b className="mono">{w.status_var || '–'}</b>.
+                </p>
+              </div>
+            ))}
+            <div className="grid2">
+              <NumField label="Tempo de abertura" value={sim.open_ms} unit="ms" step={10} min={1} onCommit={(v) => patch({ open_ms: v })} />
+              <NumField label="Tempo de fechamento" value={sim.close_ms} unit="ms" step={10} min={1} onCommit={(v) => patch({ close_ms: v })} />
+            </div>
+            <p className="hint">Um disjuntor por enrolamento: as bobinas são as saídas com TRIPn/TRIPXFMR (abertura) e CLOSEn (fechamento); o estado é a entrada da equação 52An. Disjuntor aberto = corrente zero naquele enrolamento.</p>
+          </>
+        ) : sim.breaker_auto ? (
           <>
             <div className="row">
               <span className={`bk bk-${data.breaker.state}`}>{BK_LABEL[data.breaker.state] ?? data.breaker.state}</span>
@@ -95,7 +119,7 @@ export function TestBench({ sid, info, data, texts }: Props) {
             </p>
           </>
         ) : (
-          <p className="hint">Sem disjuntor simulado: as saídas não movem nada e a entrada de estado{bkInput ? ` (${bkInput.name})` : ''} é definida em Entradas digitais. No SystemLab, a posição do disjuntor deixa de ser sincronizada com este relé.</p>
+          <p className="hint">Sem disjuntor simulado: a posição do disjuntor é desconsiderada (as correntes injetadas chegam sempre ao relé), as saídas não movem nada e a entrada de estado{bkInput ? ` (${bkInput.name})` : ''} é definida em Entradas digitais. No SystemLab, a posição do disjuntor deixa de ser sincronizada com este relé.</p>
         )}
       </section>}
 
@@ -103,16 +127,6 @@ export function TestBench({ sid, info, data, texts }: Props) {
 
       <section className="card">
         <h3>Entradas digitais</h3>
-        {info.model === '787' && (                      /* no SEL-787 (sem o cartão Disjuntor (campo)) a opção continua aqui */
-          <div className="row wrap bk-auto">
-            <Toggle
-              checked={sim.breaker_auto}
-              onChange={(v) => patch({ breaker_auto: v })}
-              label={`Simular o estado do disjuntor automaticamente${bkInput ? ` (${bkInput.name})` : ''}`}
-              hint="Ligado: a entrada do 52A acompanha as bobinas de abertura/fechamento. Desligado: você define o estado da entrada."
-            />
-          </div>
-        )}
         <div className="inputs">
           {data.inputs.map((i) => (
             <button

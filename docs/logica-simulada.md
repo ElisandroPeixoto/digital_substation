@@ -146,10 +146,10 @@ A perda de potencial é acionada pelo usuário (chave **Perda de potencial (LOP)
   zero (e P/Q/S zero); o disjuntor e as entradas digitais não mudam. A frequência informada é mantida.
 - Falta (só pela API `/fault`; a interface não tem mais o atalho): tipos AG, BG, CG, AB, BC, CA, ABC, com corrente configurável, **permanente** ou **transitória** (some ao abrir).
   Ela **sobrepõe** as correntes inseridas nas fases envolvidas (ângulo -75°, -45°…) e afunda as tensões; sem impedância de
-  fonte. Com o disjuntor aberto a corrente vista pelo relé é zero.
+  fonte. Com o disjuntor aberto a corrente vista pelo relé é zero (só com **Simular disjuntor** ligado).
 - **Simular disjuntor** (`breaker_auto`): ligado, a entrada de estado acompanha o modelo do disjuntor (e alternar a entrada move o disjuntor).
-  Desligado, **não há disjuntor**: as bobinas não movem nada (`_breaker_stage` não roda), a entrada é livre (útil para testar 52A divergente) e
-  `GET /api/sessions` devolve `breaker_closed = null`, então o SystemLab não sincroniza a posição. No SEL-787 a chave só desacopla a entrada.
+  Desligado, **não há disjuntor**: a posição guardada é desconsiderada (as correntes injetadas chegam sempre ao relé), as bobinas não movem nada (`_breaker_stage` não roda), a entrada é livre (útil para testar 52A divergente) e
+  `GET /api/sessions` devolve `breaker_closed = null`, então o SystemLab não sincroniza a posição. Vale igualmente para o SEL-787, que tem um disjuntor por enrolamento (bobinas `TRIPn`/`TRIPXFMR` e `CLOSEn`, estado `52An`), mostrados no mesmo cartão.
 - A resolução de tempo é de **4 ms** por varredura (a 1×). Em velocidades maiores, o passo cresce proporcionalmente
   (ex.: 10× → 40 ms); use 1× para medir tempos de atuação.
 

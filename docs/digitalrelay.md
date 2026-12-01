@@ -72,17 +72,18 @@ Réplica do frontal do relé (imagem de referência em `assets/relay-front-refer
 
 **Tela inicial da simulação (mesa de teste):**
 
-- **Disjuntor (campo)** (SEL-751 e SEL-311C): a chave **Simular disjuntor** (`breaker_auto`, padrão ligada) decide se há disjuntor simulado.
+- **Disjuntor (campo)** (SEL-751, SEL-311C e SEL-787): a chave **Simular disjuntor** (`breaker_auto`, padrão ligada) decide se há disjuntor simulado.
   - **Ligada:** estado (aberto/fechado/abrindo/fechando), contador de operações, botões **Abrir (campo)** e **Fechar (campo)**, os
     **tempos de abertura e de fechamento** (ms; padrão 60 e 100) e as **variáveis do disjuntor**:
     **Variáveis de abertura** (`bk_trip`) e **Variáveis de fechamento** (`bk_close`) — bits do Relay Word separados por vírgula ou espaço
     (ex.: `OUT101, TRIP`) — e **Estado do disjuntor (entrada)** (`bk_status`, uma `INxxx`). Campo vazio = automático: as bobinas deduzidas das
     `OUTxxx` e a entrada da equação `52A` (mostradas no campo e na linha "Em uso"). Nome desconhecido é recusado. A entrada de estado acompanha a
     posição (alternar a entrada move o disjuntor).
-  - **Desligada:** não há disjuntor: as saídas não movem nada e a entrada de estado fica livre em *Entradas digitais* (permite testar 52A
+  - **Desligada:** não há disjuntor: a posição é desconsiderada (as correntes injetadas chegam sempre ao relé), as saídas não movem nada e a entrada de estado fica livre em *Entradas digitais* (permite testar 52A
     divergente). No SystemLab, a posição do disjuntor monitorado deixa de ser sincronizada com o relé.
-  Aberturas ≥ 100/120/140 ms acionam os alarmes de tempo de abertura (níveis 1–3) do ajuste v1.24. No SEL-787 (sem este cartão) a chave
-  continua em *Entradas digitais*.
+  Aberturas ≥ 100/120/140 ms acionam os alarmes de tempo de abertura (níveis 1–3) do ajuste v1.24. No SEL-787 o cartão mostra um
+  disjuntor por enrolamento (W1…W4: estado, operações, bobinas `TRIPn`/`TRIPXFMR` e `CLOSEn`, entrada `52An`, Abrir/Fechar (campo)) e os
+  tempos; as variáveis não são editáveis.
 - **Medição (valores injetados):** tabela de correntes, tensões, frequência e P/Q/S/FP, em módulo/ângulo, primário e secundário. Contém:
   - a chave **Injeção analógica: LIGADA/DESLIGADA** (a simulação **inicia desligada**: o relé enxerga corrente, tensão e potência zero);
   - o botão **Abrir janela de injeção ↗**;

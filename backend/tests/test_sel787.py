@@ -85,6 +85,28 @@ def test_internal_fault_trips_87r_and_opens_both_breakers():
     assert eng.field.breaker.open_count == 1
 
 
+def test_simular_disjuntor_desligado_desconsidera_o_disjuntor():
+    eng = make()
+    run(eng, 0.5)
+    scale(eng, w1=4.0, w2=0.0)
+    run(eng, 0.4)                                           # trip: os dois disjuntores abrem e as correntes somem
+    assert not eng.field.breaker.closed and not eng.wfield(2).breaker.closed
+    assert eng.meas["W1_IA"] == 0
+    eng.set_sim({"breaker_auto": False})                    # sem disjuntor: a posição guardada (aberta) é ignorada
+    run(eng, 0.05)
+    assert eng.meas["W1_IA"] > 0 and diff(eng).iop[0] > 1.0 and eng.vals["87R"] == 1
+    eng._load_defaults()                                    # volta à carga passante, com W2 injetado mesmo "aberto"
+    run(eng, 0.05)
+    assert eng.meas["W2_IA"] > 0 and diff(eng).iop[0] < 0.05
+    eng.set_sim({"breaker_auto": True})                     # religa a simulação: disjuntor aberto = corrente zero
+    run(eng, 0.05)
+    assert eng.meas["W1_IA"] == 0 and eng.meas["W2_IA"] == 0
+    eng.set_winding_breaker(2, True)
+    eng.set_winding_breaker(1, True)
+    run(eng, 0.05)
+    assert eng.meas["W1_IA"] > 0 and [w["n"] for w in eng.breaker_windings()] == [1, 2]
+
+
 def test_external_fault_restrained_and_unrestrained_87u():
     eng = make()
     run(eng, 0.5)
