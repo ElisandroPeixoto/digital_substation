@@ -22,7 +22,14 @@ export interface El {
   sid?: string
   rname?: string
   /** IED: elementos do diagrama monitorados/alimentando o relé (ids): disjuntor, TC (correntes) e TP (tensões). */
-  links?: { breaker?: number; tc?: number; tc2?: number; tc3?: number; tp?: number; tps?: number }
+  links?: { breaker?: number; breaker2?: number; breaker3?: number; tc?: number; tc2?: number; tc3?: number; tp?: number; tps?: number }
+  /** IED SEL-787: transformador de 2 ou 3 enrolamentos (padrão 2, ou 3 se já houver TC/disjuntor do W3 associado). */
+  windings?: number
+  /** Disjuntor e transformadores: sinalizações internas do equipamento ligadas a entradas digitais de um relé do diagrama. */
+  sigs?: EquipSignal[]
+  /** Disjuntor: saídas digitais de relés do diagrama que o abrem (TRIP) e fecham (CLOSE); exigem "Simular disjuntor" no relé. */
+  trip?: RelayOut[]
+  close?: RelayOut[]
   /** IED: modelo do relé ('751', '787', '311C' ou '2440'); o 311C usa um TC, um TP e um disjuntor como o 751; no 787 o TC (W1) e os TC2/TC3 alimentam os enrolamentos 1 a 3. */
   model?: string
   /** IED: atalhos exibidos no painel flutuante, posição do painel (px no canvas) e se está expandido. */
@@ -36,6 +43,11 @@ export interface El {
   /** IED: oculta da tela o painel flutuante de comandos DNP3 (os atalhos continuam configurados). */
   scHide?: boolean
 }
+
+/** Sinalização interna de um equipamento (ex.: disparo do relé de gás) ligada à entrada digital `inp` do relé do IED `ied`. */
+export interface EquipSignal { id: number; name: string; ied?: number; inp?: string; on?: boolean }
+/** Saída digital `out` do relé do IED `ied` (comando de TRIP ou CLOSE de um disjuntor). */
+export interface RelayOut { id: number; ied?: number; out?: string }
 
 /** Elementos de comunicação (não participam do cálculo elétrico). */
 export const isComm = (k: Kind): boolean => k === 'ied'

@@ -32,9 +32,20 @@ if (-not (Test-Path node_modules)) {
     Write-Host '==> npm install'
     npm install --no-audit --no-fund
 }
-if (-not (Test-Path dist)) {
+# compila se não houver dist ou se algum fonte (src, package.json, index.html, vite.config, assets) for mais novo que ele
+# (senão o servidor entregaria a compilação anterior – por exemplo, a versão antiga do Eclipse no Sobre)
+$distIndex = Join-Path (Get-Location) 'dist\index.html'
+$stale = -not (Test-Path $distIndex)
+if (-not $stale) {
+    $built = (Get-Item $distIndex).LastWriteTime
+    $sources = @(Get-ChildItem src, "$root\assets" -Recurse -File) +
+        @(Get-ChildItem package.json, index.html, vite.config.*, tsconfig*.json -File -ErrorAction SilentlyContinue)
+    $stale = [bool]($sources | Where-Object { $_.LastWriteTime -gt $built } | Select-Object -First 1)
+}
+if ($stale) {
     Write-Host '==> npm run build'
     npm run build
+    if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar o frontend (npm run build).' }
 }
 Pop-Location
 

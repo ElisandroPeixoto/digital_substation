@@ -382,7 +382,7 @@ export interface IecStatus {
   bindings: Record<string, string>; vlan_aware: boolean; latency_ms: number; loss_pct: number; status_on_loss: boolean; sent: number; lost: number
   ieds: IecIedStatus[]
 }
-export interface SessionBrief { id: string; model: string; relay_id: string; device: string; filename: string; running: boolean; ied: string | null; breaker_closed: boolean | null }
+export interface SessionBrief { id: string; model: string; relay_id: string; device: string; filename: string; running: boolean; ied: string | null; breaker_closed: boolean | null; inputs?: string[]; outputs?: string[] }
 
 // ------------------------------------------------------------------ Mirrored Bits (MBitConfig)
 export interface MbPortInfo { port: number; proto: string; eligible: boolean; family: string; channel: string; txid: number; rxid: number; speed: number; rxdflt: string }
@@ -396,3 +396,13 @@ export interface MbLinkS {
   closed: boolean; issues: string[]; phys: string[]; ab: Partial<MbDir>; ba: Partial<MbDir>
 }
 export interface MbStatus { relays: MbRelay[]; links: MbLinkS[] }
+
+/** SystemLab: disjuntor do diagrama compartilhado entre relés (PUT /api/systemlab/breakers). */
+export interface SlBreakerCfg {
+  key: string
+  closed: boolean
+  monitors: { sid: string; winding: number }[]
+  trip: { sid: string; var: string }[]
+  close: { sid: string; var: string }[]
+}
+export interface SlBreakerStatus { key: string; closed: boolean; state: string; operations: number; trip: boolean; close: boolean }

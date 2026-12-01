@@ -88,6 +88,18 @@ Detalhes: [iec61850.md](iec61850.md).
 | DELETE | `/mbits/links/{id}` | Remove o link. |
 | POST | `/mbits/clear` | Zera as estatísticas (equivale a COM A C). |
 
+## Disjuntores do SystemLab
+
+Disjuntores do diagrama compartilhados entre relés (`backend/app/bknet.py`, avaliados no laço de tempo real). Só relés com *Simular disjuntor* ligado contam.
+
+| Método | Rota | Descrição |
+|---|---|---|
+| PUT | `/systemlab/breakers` | `{breakers: [{key, closed, monitors: [{sid, winding}], trip: [{sid, var}], close: [{sid, var}]}]}` – substitui a configuração (disjuntores existentes mantêm a posição; `closed` só vale para os novos). Retorna o estado. |
+| GET | `/systemlab/breakers` | `[{key, closed, state, operations, trip, close}]` – posição e se há TRIP/CLOSE ativo. |
+| POST | `/systemlab/breakers/{key}/position` | `{closed}` – manobra pelo diagrama, repassada aos monitores. |
+
+`GET /sessions` também devolve `inputs` e `outputs` (nomes das entradas e saídas digitais de cada relé).
+
 Detalhes: [mbitconfig.md](mbitconfig.md).
 
 ## Estampas de tempo

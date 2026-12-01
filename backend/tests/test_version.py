@@ -38,3 +38,16 @@ def test_encerramento_pelo_inicializador(monkeypatch):
             c.get("/api/version")                                  # mantém o laço do servidor girando até o call_later
             time.sleep(0.05)
     assert called
+
+
+def test_index_html_sem_cache_heuristico():
+    """index.html (sem hash no nome) é revalidado sempre: o navegador não abre uma compilação antiga do Eclipse."""
+    from app import main
+
+    if not main.FRONTEND_DIST.is_dir():
+        import pytest
+        pytest.skip("frontend/dist não compilado")
+    with TestClient(app) as c:
+        for path in ("/", "/digitalrelay"):
+            r = c.get(path)
+            assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"

@@ -2,18 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PhasorDiagram } from '../components/PhasorDiagram'
 import { api } from '../api'
 import { simTime, usePrefs } from '../prefs'
-import type { SessionBrief } from '../types'
+import type { SessionBrief, SlBreakerCfg, SlBreakerStatus } from '../types'
 import {
   BUS_MAX_CELLS, FAULT_TYPES, GRID, KINDS, TP_PHASES, tpPhase, tpTag, KIND_ORDER, busCells, flag, hitRect, isBar, isComm, makeElement, num, rotate, worldPorts,
   type Diagram, type El, type Field, type Kind, type PortRef, DEFAULT_TITLE } from './model'
 import { DEFAULT_FNOM, DEFAULT_SBASE, solve, sourceFreq, type ElResult, type FaultStudy, type Ph, type PhasorSet } from './solver'
 import { ElementSymbol, SymbolShape } from './symbols'
 import { ShortcutEditor, ShortcutPanel } from './Shortcuts'
+import { relayIeds, SignalsEditor, TripCloseEditor } from './EquipIO'
 
 const KEY = 'systemlab.diagram'
 const DND = 'application/x-systemlab'
 const snap = (v: number) => Math.round(v / GRID) * GRID
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
+/** SEL-787: nº de enrolamentos do transformador protegido (2 ou 3); sem escolha, 3 se já houver TC/disjuntor do W3 associado. */
+const iedWindings = (e: El): number => e.windings ?? (e.links?.tc3 != null || e.links?.breaker3 != null ? 3 : 2)
 
 type Pt = [number, number]
 type Sel = { type: 'el'; ids: number[] } | { type: 'wire'; id: number } | null
@@ -545,8 +548,8 @@ export function SystemLabApp() {
     return () => { on = false; clearInterval(t) }
   }, [])
 
-  // associação IED ↔ disjuntor/TC/TP: estado do disjuntor nos dois sentidos; correntes (TC) e tensões (TP) injetadas no relé
-  const syncRef = useRef(new Map<number, { rel?: boolean; diag?: boolean; hold: number; sent: string; t: number }>())
+  // associação IED ↔ TC/TP: correntes (TC) e tensões (TP) injetadas no relé (a posição do disjuntor é sincronizada pela rede de disjuntores, abaixo)
+  const syncRef = useRef(new Map<number, { hold: number; sent: string; t: number }>())
   useEffect(() => {
     const now = Date.now()
     for (const ied of dg.els) {
@@ -555,18 +558,6 @@ export function SystemLabApp() {
       if (!s) continue
       const st = syncRef.current.get(ied.id) ?? { hold: 0, sent: '', t: 0 }
       syncRef.current.set(ied.id, st)
-      const L = ied.links ?? {}
-      const brk = L.breaker != null ? elById.get(L.breaker) : undefined
-      if (brk?.kind === 'breaker' && s.breaker_closed != null) {
-        const dgc = flag(brk, 'closed')
-        if (st.rel === undefined || (dgc !== st.diag)) {                       // 1ª vez ou o diagrama mudou: envia ao relé
-          if (dgc !== s.breaker_closed) api.forceBreaker(s.id, dgc).catch(() => undefined)
-          st.rel = dgc; st.diag = dgc; st.hold = now + 2500
-        } else if (now > st.hold && s.breaker_closed !== st.rel) {             // o relé mudou (ex.: trip): reflete no diagrama
-          st.rel = s.breaker_closed; st.diag = s.breaker_closed
-          if (dgc !== s.breaker_closed) updateEl(brk.id, (x) => ({ ...x, p: { ...x.p, closed: s.breaker_closed! } }))
-        }
-      } else { st.rel = undefined; st.diag = undefined }
       const model = ied.model ?? s.model ?? '751'
       if (model === '2440') { st.sent = ''; continue }                           // SEL-2440: sem entradas analógicas
       const patch = iedAnalog(ied, model, elById, sol)
@@ -598,6 +589,78 @@ export function SystemLabApp() {
   const updateEl = useCallback((id: number, f: (e: El) => El) => {
     setDg((d) => ({ ...d, els: d.els.map((e) => (e.id === id ? f(e) : e)) }))
   }, [])
+
+  // ---- disjuntores compartilhados com o DigitalRelay (backend: app/bknet.py, roda no laço de tempo real)
+  // monitores = IEDs que associam o disjuntor (no 787: W1, W2 e, com 3 enrolamentos, W3); TRIP/CLOSE = saídas digitais escolhidas no disjuntor
+  const bkCfg = useMemo<SlBreakerCfg[]>(() => {
+    const byId = new Map(dg.els.map((e) => [e.id, e]))
+    const ref = (r: { ied?: number; out?: string }) => {
+      const sid = r.ied != null ? byId.get(r.ied)?.sid : undefined
+      return sid && r.out ? [{ sid, var: r.out }] : []
+    }
+    const out: SlBreakerCfg[] = []
+    for (const b of dg.els) {
+      if (b.kind !== 'breaker') continue
+      const monitors: SlBreakerCfg['monitors'] = []
+      for (const ied of dg.els) {
+        if (ied.kind !== 'ied' || !ied.sid) continue
+        const L = ied.links ?? {}
+        const m787 = (ied.model ?? sessions.find((x) => x.id === ied.sid)?.model) === '787'
+        if (L.breaker === b.id) monitors.push({ sid: ied.sid, winding: 1 })
+        if (m787 && L.breaker2 === b.id) monitors.push({ sid: ied.sid, winding: 2 })
+        if (m787 && iedWindings(ied) === 3 && L.breaker3 === b.id) monitors.push({ sid: ied.sid, winding: 3 })
+      }
+      const trip = (b.trip ?? []).flatMap(ref)
+      const close = (b.close ?? []).flatMap(ref)
+      if (monitors.length || trip.length || close.length) out.push({ key: String(b.id), closed: flag(b, 'closed'), monitors, trip, close })
+    }
+    return out
+  }, [dg.els, sessions])
+  const bkKey = JSON.stringify(bkCfg.map(({ closed: _c, ...r }) => r))           // a posição não reconfigura (vai por /position)
+  const bkCfgRef = useRef(bkCfg)
+  bkCfgRef.current = bkCfg
+  const [bkStatus, setBkStatus] = useState<SlBreakerStatus[]>([])
+  const bkSrv = useRef(new Map<number, { closed: boolean; hold: number }>())     // última posição do backend e janela após manobra local
+  useEffect(() => {
+    api.slBreakers(bkCfgRef.current).then(setBkStatus).catch(() => undefined)
+  }, [bkKey])
+  useEffect(() => {                                                              // backend → diagrama (trip, fechamento, manobra no relé)
+    if (!bkCfg.length) return
+    let on = true
+    const t = setInterval(() => {
+      api.slBreakerStatus().then((st) => {
+        if (!on) return
+        setBkStatus(st)
+        const now = Date.now()
+        for (const b of st) {
+          const id = Number(b.key)
+          const k = bkSrv.current.get(id)
+          if (k && now < k.hold) continue
+          bkSrv.current.set(id, { closed: b.closed, hold: 0 })
+          if (k?.closed !== b.closed) {
+            setDg((d) => ({ ...d, els: d.els.map((e) => (e.id === id && e.kind === 'breaker' && flag(e, 'closed') !== b.closed ? { ...e, p: { ...e.p, closed: b.closed } } : e)) }))
+          }
+        }
+      }).catch(() => undefined)
+    }, 250)
+    return () => { on = false; clearInterval(t) }
+  }, [bkCfg.length > 0])
+  useEffect(() => {                                                              // diagrama → backend (manobra pelo SystemLab)
+    for (const c of bkCfg) {
+      const id = Number(c.key)
+      const k = bkSrv.current.get(id)
+      if (k && k.closed !== c.closed) {
+        bkSrv.current.set(id, { closed: c.closed, hold: Date.now() + 800 })
+        api.slBreakerPosition(c.key, c.closed).catch(() => undefined)
+      }
+    }
+  }, [bkCfg])
+  // sinalização do equipamento atuada/normalizada: energiza ou desenergiza a entrada digital do relé associado
+  const fireSig = useCallback((elId: number, sg: { id: number; ied?: number; inp?: string }, value: boolean) => {
+    const sid = sg.ied != null ? dgRef.current.els.find((e) => e.id === sg.ied)?.sid : undefined
+    if (sid && sg.inp) api.setInput(sid, sg.inp, value).catch(() => undefined)
+    updateEl(elId, (x) => ({ ...x, sigs: (x.sigs ?? []).map((y) => (y.id === sg.id ? { ...y, on: value } : y)) }))
+  }, [updateEl])
   /** Grava um campo das propriedades: com `put`, o campo converte para os parâmetros guardados (ex.: S/FP → P/Q da carga). */
   const setField = useCallback((id: number, f: Field, v: number | boolean) => {
     updateEl(id, (x) => ({ ...x, p: { ...x.p, ...(f.put ? f.put(x, v) : { [f.key]: v }) } }))
@@ -1279,6 +1342,11 @@ export function SystemLabApp() {
                   {lines.map((t, i) => (
                     <text key={i} x={valPos(i)[0]} y={valPos(i)[1]} textAnchor={vertBus || isIed ? 'start' : 'middle'} className="sl-val" fill={on ? 'var(--accent-2)' : 'var(--muted)'} pointerEvents="none">{t}</text>
                   ))}
+                  {!dragging && (el.sigs ?? []).filter((sg) => sg.on).map((sg, i, a) => {   // sinalizações atuadas, acima do equipamento
+                    const [rx, ry, rw, rh] = hitRect(el)
+                    const top = el.y - Math.max(-ry, rh + ry, -rx, rw + rx) - 6
+                    return <text key={`sg${sg.id}`} x={el.x} y={top - (a.length - 1 - i) * 13} textAnchor="middle" className="sl-val sl-sig" fill="var(--err)" pointerEvents="none">⚠ {sg.name}</text>
+                  })}
                   {ports.map(([px, py], k) => (
                     <g key={k}>
                       {showPorts && <circle cx={px} cy={py} r={isBar(el.kind) ? 2.8 : 3.8} fill="var(--panel)" stroke="var(--accent-2)" strokeWidth={1.5} pointerEvents="none" />}
@@ -1450,11 +1518,23 @@ export function SystemLabApp() {
                   </label>
                 )}
                 {iedModel(selEl) === '2440' && <p className="hint">O SEL-2440 não tem entradas analógicas: só as entradas/saídas digitais e os atalhos.</p>}
+                {iedModel(selEl) === '787' && (
+                  <label className="sl-field">
+                    <span>Transformador protegido</span>
+                    <select className="numinput" value={iedWindings(selEl)} onChange={(e) => updateEl(selEl.id, (x) => ({ ...x, windings: Number(e.target.value) }))}>
+                      <option value={2}>2 enrolamentos (W1, W2)</option>
+                      <option value={3}>3 enrolamentos (W1, W2, W3)</option>
+                    </select>
+                  </label>
+                )}
                 {iedModel(selEl) !== '2440' && (
                   <>
                     {([['breaker', iedModel(selEl) === '787' ? 'Disjuntor monitorado (W1)' : 'Disjuntor monitorado', 'breaker'],
+                      ...(iedModel(selEl) === '787' ? ([['breaker2', 'Disjuntor monitorado (W2)', 'breaker']] as const) : []),
+                      ...(iedModel(selEl) === '787' && iedWindings(selEl) === 3 ? ([['breaker3', 'Disjuntor monitorado (W3)', 'breaker']] as const) : []),
                       ['tc', iedModel(selEl) === '787' ? 'TC do enrolamento 1 (W1)' : 'TC (correntes)', 'tc'],
-                      ...(iedModel(selEl) === '787' ? ([['tc2', 'TC do enrolamento 2 (W2)', 'tc'], ['tc3', 'TC do enrolamento 3 (W3)', 'tc']] as const) : []),
+                      ...(iedModel(selEl) === '787' ? ([['tc2', 'TC do enrolamento 2 (W2)', 'tc']] as const) : []),
+                      ...(iedModel(selEl) === '787' && iedWindings(selEl) === 3 ? ([['tc3', 'TC do enrolamento 3 (W3)', 'tc']] as const) : []),
                       ['tp', 'TP (tensões)', 'tp'], ['tps', 'TP de sincronismo (VS)', 'tp']] as const).map(([key, label, kind]) => (
                       <label className="sl-field" key={key}>
                         <span>{label}</span>
@@ -1465,7 +1545,7 @@ export function SystemLabApp() {
                         </select>
                       </label>
                     ))}
-                    {selEl.links?.breaker != null && selEl.sid && sessions.find((x) => x.id === selEl.sid)?.breaker_closed == null && (
+                    {(selEl.links?.breaker != null || selEl.links?.breaker2 != null || selEl.links?.breaker3 != null) && selEl.sid && sessions.find((x) => x.id === selEl.sid)?.breaker_closed == null && (
                       <p className="hint warn">⚠ O disjuntor não é simulado neste relé (DigitalRelay → Disjuntor (campo) → "Simular disjuntor" desligado): a posição do disjuntor monitorado não é sincronizada.</p>
                     )}
                   </>
@@ -1473,6 +1553,14 @@ export function SystemLabApp() {
                 <IedMeasurements el={selEl} model={iedModel(selEl)} patch={iedAnalog(selEl, iedModel(selEl), elById, sol)} onChange={(f) => updateEl(selEl.id, f)} />
                 {selEl.sid && sessions.some((x) => x.id === selEl.sid) && <ShortcutEditor key={selEl.id} el={selEl} onChange={(f) => updateEl(selEl.id, f)} />}
               </>
+            )}
+            {selEl.kind === 'breaker' && (
+              <TripCloseEditor el={selEl} ieds={relayIeds(dg.els, sessions)} status={bkStatus.find((b) => b.key === String(selEl.id))} hints={hints}
+                onChange={(f) => updateEl(selEl.id, f)} />
+            )}
+            {(selEl.kind === 'breaker' || selEl.kind === 'transformer' || selEl.kind === 'transformer3') && (
+              <SignalsEditor el={selEl} ieds={relayIeds(dg.els, sessions)} hints={hints} onChange={(f) => updateEl(selEl.id, f)}
+                onFire={(sg, v) => fireSig(selEl.id, sg, v)} />
             )}
             <Results el={selEl} r={selRes} />
             <FaultPanel el={selEl} study={study?.fault ?? null} hasFault={hasFault} />
@@ -1587,7 +1675,7 @@ function iedAnalog(ied: El, model: string, elById: Map<number, El>, sol: ReturnT
   const tp = L.tp != null ? elById.get(L.tp) : undefined
   const tps = L.tps != null ? elById.get(L.tps) : undefined               // TP de sincronismo: alimenta a entrada VS do relé
   const tc2 = model === '787' && L.tc2 != null ? elById.get(L.tc2) : undefined       // SEL-787: enrolamentos 2 e 3
-  const tc3 = model === '787' && L.tc3 != null ? elById.get(L.tc3) : undefined
+  const tc3 = model === '787' && iedWindings(ied) === 3 && L.tc3 != null ? elById.get(L.tc3) : undefined
   if (!(tc?.kind === 'tc' || tc2?.kind === 'tc' || tc3?.kind === 'tc' || tp?.kind === 'tp' || tps?.kind === 'tp')) return null
   const patch: Record<string, number | boolean> = { analog_on: true }
   // correntes de um TC em um enrolamento: prefixo '' = W1 (ia_mag…), 'w2' = W2 (w2ia_mag…)

@@ -232,8 +232,45 @@ async def list_sessions() -> list:
     return [{"id": s.id, "model": s.engine.model, "relay_id": s.relay.id, "device": s.engine.device_name, "filename": s.filename,
              "running": s.running, "ied": manager.net.bindings.get(s.id),
              # sem disjuntor simulado (2440, ou "Simular disjuntor" desligado) o SystemLab não sincroniza a posição
-             "breaker_closed": None if s.engine.model == "2440" or not s.engine.field.cfg.breaker_auto else bool(s.engine.field.breaker.closed)}
+             "breaker_closed": None if s.engine.model == "2440" or not s.engine.field.cfg.breaker_auto else bool(s.engine.field.breaker.closed),
+             # nomes das entradas e saídas digitais (sinalizações e TRIP/CLOSE dos equipamentos do SystemLab)
+             "inputs": list(getattr(s.engine, "inputs", {}) or {}), "outputs": [o["name"] for o in _outputs_of(s.engine)]}
             for s in manager.sessions.values()]
+
+
+def _outputs_of(eng) -> list[dict]:
+    try:
+        return eng.snapshot_outputs()
+    except Exception:          # noqa: BLE001 – modelos sem saídas no formato OUTxxx
+        return []
+
+
+class SlBreakersBody(BaseModel):
+    breakers: list[dict]
+
+
+class SlPositionBody(BaseModel):
+    closed: bool
+
+
+@app.put("/api/systemlab/breakers")
+async def sl_breakers(body: SlBreakersBody) -> list:
+    """Disjuntores do diagrama do SystemLab: relés que acompanham a posição (monitores) e saídas que abrem/fecham (TRIP/CLOSE)."""
+    manager.bk.configure(body.breakers)
+    return manager.bk.status()
+
+
+@app.get("/api/systemlab/breakers")
+async def sl_breakers_status() -> list:
+    return manager.bk.status()
+
+
+@app.post("/api/systemlab/breakers/{key}/position")
+async def sl_breaker_position(key: str, body: SlPositionBody) -> dict:
+    """Manobra do disjuntor pelo diagrama: repassada a todos os relés que o monitoram."""
+    if not manager.bk.set_position(key, body.closed):
+        raise HTTPException(404, "Disjuntor não configurado")
+    return {"closed": body.closed}
 
 
 @app.get("/api/sessions/{sid}")
@@ -895,7 +932,10 @@ if FRONTEND_DIST.is_dir():
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def spa(full_path: str) -> FileResponse:
+        # sem hash no nome (index.html, imagens da raiz): o navegador revalida sempre, senão pode guardar o index.html de
+        # uma compilação anterior (cache heurístico) e abrir a versão antiga do Eclipse; os /assets têm hash e seguem em cache
+        no_cache = {"Cache-Control": "no-cache"}
         candidate = (FRONTEND_DIST / full_path).resolve()
         if full_path and candidate.is_file() and FRONTEND_DIST in candidate.parents:
-            return FileResponse(candidate)
-        return FileResponse(FRONTEND_DIST / "index.html")
+            return FileResponse(candidate, headers=no_cache)
+        return FileResponse(FRONTEND_DIST / "index.html", headers=no_cache)

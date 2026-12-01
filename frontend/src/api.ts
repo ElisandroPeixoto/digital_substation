@@ -4,6 +4,8 @@ import type {
   IecProject,
   IecStatus,
   SessionBrief,
+  SlBreakerCfg,
+  SlBreakerStatus,
   DnpResult,
   PanelData,
   SerEvent,
@@ -109,6 +111,9 @@ export const api = {
   mbClear: () => req<unknown>('POST', '/mbits/clear'),
 
   sessions: () => req<SessionBrief[]>('GET', '/sessions'),
+  slBreakers: (breakers: SlBreakerCfg[]) => req<SlBreakerStatus[]>('PUT', '/systemlab/breakers', { breakers }),
+  slBreakerStatus: () => req<SlBreakerStatus[]>('GET', '/systemlab/breakers'),
+  slBreakerPosition: (key: string, closed: boolean) => req<unknown>('POST', `/systemlab/breakers/${encodeURIComponent(key)}/position`, { closed }),
 
   // SCADA: planilha de mapa (.xlsx/.csv) cruzada com o mapa DNP3 ativo do relé
   async scadaMap(sid: string, file: File): Promise<{

@@ -6,6 +6,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
+from .bknet import BreakerNet
 from .engine import RelayEngine
 from .goose import GooseNetwork
 from .mbits import MbNetwork
@@ -68,6 +69,7 @@ class SessionManager:
         self.sessions: dict[str, Session] = {}
         self.net = GooseNetwork()          # rede GOOSE do módulo IEC61850
         self.mb = MbNetwork()              # links Mirrored Bits do app MBitConfig
+        self.bk = BreakerNet()             # disjuntores do SystemLab compartilhados entre relés (TRIP/CLOSE e posição)
 
     def create(self, relay: RdbRelay, filename: str) -> Session:
         while len(self.sessions) >= MAX_SESSIONS:
@@ -95,6 +97,7 @@ class SessionManager:
         self.sessions.pop(sid, None)
         self.net.unbind(sid)
         self.mb.drop_session(sid)
+        self.bk.drop_session(sid)
 
     async def run(self) -> None:
         last = time.perf_counter()
@@ -117,3 +120,5 @@ class SessionManager:
                 self.net.tick(now, self.sessions)
             if self.mb.links:
                 self.mb.tick(now, self.sessions)
+            if self.bk.breakers:
+                self.bk.tick(real, self.sessions)
