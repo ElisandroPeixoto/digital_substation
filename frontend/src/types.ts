@@ -149,6 +149,9 @@ export interface IoData {
 }
 
 /** SEL-787: disjuntor simulado de um enrolamento. */
+/** Disjuntor do SystemLab que o relé monitora (painel do DigitalRelay): comandado só pelas saídas escolhidas no diagrama. */
+export interface SlLinkRef { sid: string; device: string; var: string; own: boolean; valid: boolean; on: boolean }
+export interface SlLink { key: string; name: string; winding: number; closed: boolean; state: string; trip: SlLinkRef[]; close: SlLinkRef[]; status?: SlLinkRef[]; trip_on: boolean; close_on: boolean }
 export interface WindingBreaker { n: number; state: string; closed: boolean; operations: number; trip_vars: string[]; close_vars: string[]; status_var: string }
 
 export interface PanelData {
@@ -160,7 +163,7 @@ export interface PanelData {
   speed: number
   panel: PanelSnapshot
   breaker: { state: string; closed: boolean; operations: number; trip_vars?: string[]; close_vars?: string[]; status_var?: string;
-    auto_trip?: string[]; auto_close?: string[]; auto_status?: string; windings?: WindingBreaker[] | null }
+    auto_trip?: string[]; auto_close?: string[]; auto_status?: string; windings?: WindingBreaker[] | null; systemlab?: SlLink[] }
   status: { group: number; trip: number; close: number; cf: number; recloser: string; shot: number; unresolved: number }
   sim: SimConfig
   systemlab?: { linked: boolean; isolated: boolean }   // relé alimentado pelo SystemLab / isolado pelo usuário
@@ -399,10 +402,12 @@ export interface MbStatus { relays: MbRelay[]; links: MbLinkS[] }
 
 /** SystemLab: disjuntor do diagrama compartilhado entre relés (PUT /api/systemlab/breakers). */
 export interface SlBreakerCfg {
+  name?: string
   key: string
   closed: boolean
   monitors: { sid: string; winding: number }[]
   trip: { sid: string; var: string }[]
   close: { sid: string; var: string }[]
+  status?: { sid: string; var: string }[]
 }
 export interface SlBreakerStatus { key: string; closed: boolean; state: string; operations: number; trip: boolean; close: boolean }

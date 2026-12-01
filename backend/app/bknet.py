@@ -10,6 +10,14 @@ e CLOSE são vistos com a resolução da simulação e o tempo de abertura/fecha
 monitor. Só valem relés com **Simular disjuntor** ligado (``breaker_auto``): os demais são ignorados como monitores e como fontes.
 Uma mudança feita no próprio relé (bobinas dele ou Abrir/Fechar (campo) no DigitalRelay) é adotada pelo disjuntor compartilhado e
 repassada aos outros monitores; assim um 751 e um 787 no mesmo disjuntor veem sempre a mesma posição.
+
+Disjuntor associado no SystemLab é comandado **só** pelo SystemLab: as bobinas deduzidas/escolhidas no cartão *Disjuntor (campo)* do
+relé monitor deixam de mover aquele disjuntor (``engine.sl_windings``); valem as saídas de TRIP/CLOSE escolhidas no diagrama.
+
+Sinalização fixa **Estado do Disjuntor** (``status``): entradas digitais que recebem a posição (1 = fechado). Num relé que monitora o
+disjuntor, a entrada escolhida passa a ser a entrada de estado dele para aquele enrolamento (``engine.set_sl_status``), no lugar da
+do cartão *Disjuntor (campo)*/equação 52A; nos demais relés (ou com Simular disjuntor desligado) a entrada só acompanha a posição
+(``engine.sl_inputs``).
 """
 from __future__ import annotations
 
@@ -26,8 +34,10 @@ _RE_VAR = re.compile(r"[A-Z0-9_]{1,24}")
 @dataclass
 class SharedBreaker:
     key: str
+    name: str = ""
     trip: list[tuple[str, str]] = field(default_factory=list)      # (sid, bit) que abrem
     close: list[tuple[str, str]] = field(default_factory=list)     # (sid, bit) que fecham
+    status: list[tuple[str, str]] = field(default_factory=list)    # (sid, entrada) que recebem o estado (1 = fechado)
     monitors: list[tuple[str, int]] = field(default_factory=list)  # (sid, enrolamento) que acompanham a posição
     sim: FieldSim = field(default_factory=FieldSim)
     last_mon: dict[tuple[str, int], bool] = field(default_factory=dict)
@@ -84,8 +94,10 @@ class BreakerNet:
             if key not in self.breakers:
                 bk.sim.breaker.closed = bool(it.get("closed", True))
                 bk.sim.cfg.fault_persistent = True
+            bk.name = str(it.get("name") or "")[:64]
             bk.trip = _refs(it.get("trip"), "var")
             bk.close = _refs(it.get("close"), "var")
+            bk.status = _refs(it.get("status"), "var")
             bk.monitors = _refs(it.get("monitors"), "mon")
             bk.last_mon = {m: v for m, v in bk.last_mon.items() if m in bk.monitors}
             new[key] = bk
@@ -105,10 +117,27 @@ class BreakerNet:
 
     # ---------------------------------------------------------------- tempo real
     def tick(self, real_dt: float, sessions: dict) -> None:
+        managed: dict[str, set[int]] = {}
+        st_win: dict[str, dict[int, str]] = {}       # relé monitor → {enrolamento: entrada de estado escolhida no SystemLab}
+        st_inp: dict[str, dict[str, bool]] = {}      # demais relés → {entrada: posição}
         for bk in self.breakers.values():
-            self._tick_one(bk, real_dt, sessions)
+            mons = self._tick_one(bk, real_dt, sessions)
+            for m in mons:
+                managed.setdefault(m[0], set()).add(m[1])
+            for sid, var in bk.status:
+                w = next((m[1] for m in mons if m[0] == sid), None)
+                if w is not None:
+                    st_win.setdefault(sid, {}).setdefault(w, var)
+                else:
+                    st_inp.setdefault(sid, {})[var] = bk.closed
+        # enrolamentos cujo disjuntor é do SystemLab: as bobinas do próprio relé não o movem mais
+        for sid, s in sessions.items():
+            eng = s.engine
+            eng.sl_windings = managed.get(sid, set())
+            eng.sl_inputs = st_inp.get(sid, {})
+            eng.set_sl_status(st_win.get(sid, {}))
 
-    def _tick_one(self, bk: SharedBreaker, real_dt: float, sessions: dict) -> None:
+    def _tick_one(self, bk: SharedBreaker, real_dt: float, sessions: dict) -> list[tuple[str, int]]:
         mons = []
         for m in bk.monitors:
             s = sessions.get(m[0])
@@ -150,6 +179,25 @@ class BreakerNet:
             if not f.breaker.moving and f.breaker.closed != bk.closed and not bk.sim.breaker.moving:
                 f.force_position(bk.closed)
             bk.last_mon[m] = f.breaker.closed
+        return [m for m, _s, _f in mons]
+
+    def links(self, sid: str, sessions: dict) -> list[dict]:
+        """Disjuntores do SystemLab que o relé ``sid`` monitora, com as saídas de TRIP/CLOSE (painel do DigitalRelay)."""
+        def refs(items):
+            out = []
+            for rsid, var in items:
+                s = sessions.get(rsid)
+                if s is not None:
+                    out.append({"sid": rsid, "device": s.engine.device_name, "var": var, "own": rsid == sid,
+                                "valid": simulates_breaker(s), "on": bool(s.engine.vals.get(var, 0.0))})
+            return out
+        res = []
+        for bk in self.breakers.values():
+            for msid, w in bk.monitors:
+                if msid == sid:
+                    res.append({"key": bk.key, "name": bk.name, "winding": w, "closed": bk.closed, "state": bk.sim.breaker.state(),
+                                "trip": refs(bk.trip), "close": refs(bk.close), "status": refs(bk.status), "trip_on": bk.trip_on, "close_on": bk.close_on})
+        return res
 
     def status(self) -> list[dict]:
         return [{"key": bk.key, "closed": bk.closed, "state": bk.sim.breaker.state(), "operations": bk.sim.breaker.open_count,

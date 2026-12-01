@@ -181,6 +181,9 @@ class RelayEngine:
         self.labels = build_labels(settings)
         self.trip_outs: list[str] = []
         self._analog_off_pending = False   # desligar a injeção assim que o disjuntor abrir
+        self.sl_windings: set[int] = set()  # disjuntores (enrolamentos) associados no SystemLab: comandados só por ele (bknet)
+        self.sl_status: dict[int, str] = {}  # entrada de estado do disjuntor escolhida no SystemLab (Estado do Disjuntor), por enrolamento
+        self.sl_inputs: dict[str, bool] = {}  # entradas que só acompanham a posição de um disjuntor do SystemLab
         self.close_outs: list[str] = []
         self.auto_trip_outs: list[str] = []          # deduzidas das OUTxxx (usadas quando o usuário não define bk_trip/bk_close)
         self.auto_close_outs: list[str] = []
@@ -291,7 +294,7 @@ class RelayEngine:
 
     def _apply_bk_status(self, initial: bool = False) -> None:
         """Entrada que lê o estado do disjuntor: a escolhida pelo usuário (Disjuntor (campo)) ou a deduzida da equação 52A."""
-        name = (self.field.cfg.bk_status or self.auto_bk_input or "").upper()
+        name = (self.sl_status.get(1) or self.field.cfg.bk_status or self.auto_bk_input or "").upper()
         old = getattr(self, "bk_input", "")
         if old and old != name and old in self.inputs:
             self.inputs[old].raw = self.inputs[old].filt          # a entrada anterior volta a ser livre, sem "salto"
@@ -304,6 +307,14 @@ class RelayEngine:
         if initial:
             self.inputs[name].raw = self.inputs[name].filt = True
             self.vals[name] = 1.0
+
+    def set_sl_status(self, status: dict[int, str]) -> None:
+        """Entrada de estado do disjuntor definida no SystemLab (sinalização fixa Estado do Disjuntor); vazio = a do relé."""
+        if status == self.sl_status:
+            return
+        self.sl_status = dict(status)
+        if self.model != "2440":
+            self._apply_bk_status()
 
     def _setup_inputs_2440(self) -> None:
         """SEL-2440: todas as 48 entradas (3 cartões × 16), filtro de debounce em ms (INxxxD) e bit "normal" pelo ALIAS."""
@@ -464,6 +475,8 @@ class RelayEngine:
         """Estado físico da entrada. A entrada do 52A segue o disjuntor no modo automático."""
         if inp.name == self.bk_input and self.field.cfg.breaker_auto:
             return self.field.breaker.closed
+        if inp.name in self.sl_inputs:
+            return self.sl_inputs[inp.name]
         return inp.raw
 
     def local_breaker(self, closed: bool) -> None:
@@ -1009,8 +1022,9 @@ class RelayEngine:
         if not self.field.cfg.breaker_auto:            # sem simulação do disjuntor: as bobinas não movem nada
             return
         v = self.vals
-        trip_coil = any(v.get(k, 0.0) for k in self.trip_outs)
-        close_coil = any(v.get(k, 0.0) for k in self.close_outs)
+        sl = 1 in self.sl_windings                     # associado no SystemLab: TRIP/CLOSE vêm do diagrama
+        trip_coil = not sl and any(v.get(k, 0.0) for k in self.trip_outs)
+        close_coil = not sl and any(v.get(k, 0.0) for k in self.close_outs)
         self.field.step_breaker(dt, bool(trip_coil), bool(close_coil))
         if self._analog_off_pending and not self.field.breaker.closed:
             self._analog_off_pending = False

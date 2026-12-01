@@ -19,6 +19,12 @@ export const VERSION_HISTORY: VersionEntry[] = [
     notes: [
       'DigitalRelay: no cartão Disjuntor (campo) do SEL-787, chave Simular disjuntor (no lugar da opção "Simular o estado do disjuntor automaticamente" das Entradas digitais), com estado, operações e manobra do disjuntor de cada enrolamento.',
       'DigitalRelay: com Simular disjuntor desligado, a posição do disjuntor é desconsiderada na simulação (as correntes injetadas chegam sempre ao relé, mesmo após um trip), no SEL-751, SEL-311C e SEL-787.',
+      'SystemLab: sinalizações do disjuntor e dos transformadores (ex.: disparo do relé de gás) ligadas a entradas digitais dos relés e simuladas direto do diagrama (Atuar/Normalizar).',
+      'SystemLab: o disjuntor tem a sinalização fixa Estado do Disjuntor, que leva a posição à entrada digital escolhida em cada relé (num relé monitor vira a entrada de estado dele).',
+      'SystemLab: TRIP e CLOSE do disjuntor por saídas digitais de relés do diagrama (só com Simular disjuntor ligado); um mesmo disjuntor pode ser compartilhado por um SEL-751 e um SEL-787, com todos vendo a mesma posição.',
+      'SystemLab: no SEL-787, transformador de 2 ou 3 enrolamentos e disjuntores W1, W2 e W3 associáveis.',
+      'DigitalRelay: disjuntor associado no SystemLab é comandado só por ele; o cartão Disjuntor (campo) mostra as associações (TRIP, CLOSE, estado) e trava as variáveis de abertura/fechamento e a entrada de estado.',
+      'Executável: o index.html passa a sair sem cache e o run.ps1 recompila o frontend quando o dist está desatualizado (a versão mostrada não fica mais presa na anterior).',
     ],
   },
   {

@@ -13,7 +13,7 @@ import cmath
 import math
 import re
 
-from .engine import EPS, RelayEngine, SQRT3
+from .engine import EPS, RelayEngine, SQRT3, _Input
 from .fieldsim import A_OP, A_OP2, FieldSim
 from .selogic import split_comment
 
@@ -79,6 +79,8 @@ class Relay787Engine(RelayEngine):
             text, _ = split_comment(self.settings.get("1", f"52A{n}", "0"))
             if _RE_IN.fullmatch(text.upper() or ""):
                 self.bk_inputs[n] = text.upper()
+        self._bk_inputs_cfg = dict(self.bk_inputs)          # as dos ajustes (52An); o SystemLab pode trocar (set_sl_status)
+        self.bk_inputs.update(self.sl_status)
         if "IN101" in self.inputs and "IN101" not in self.bk_inputs.values():          # desfaz a suposição do 751 (52A = IN101)
             d = self._default_input("IN101")
             self.inputs["IN101"].raw = self.inputs["IN101"].filt = d
@@ -106,11 +108,29 @@ class Relay787Engine(RelayEngine):
         self.trip_outs = sorted({k for c in self.coils.values() for k in c["trip"]})
         self.close_outs = sorted({k for c in self.coils.values() for k in c["close"]})
 
+    def set_sl_status(self, status: dict[int, str]) -> None:
+        """Entradas de estado por enrolamento escolhidas no SystemLab (Estado do Disjuntor) no lugar das 52An dos ajustes."""
+        if status == self.sl_status:
+            return
+        self.sl_status = dict(status)
+        old = set(self.bk_inputs.values())
+        self.bk_inputs = {**getattr(self, "_bk_inputs_cfg", {}), **{n: v.upper() for n, v in status.items()}}
+        for name in old - set(self.bk_inputs.values()):     # a entrada anterior volta a ser livre, sem "salto"
+            if name in self.inputs:
+                self.inputs[name].raw = self.inputs[name].filt
+        for name in self.bk_inputs.values():
+            if name not in self.inputs:
+                self.inputs[name] = _Input(name=name, raw=False, filt=False, debounce=0.01, label=self.labels.get(name, ""))
+                self.vals.setdefault(name, 0.0)
+        self.bk_input = self.bk_inputs.get(1, "")
+
     def input_raw(self, inp) -> bool:
         if self.field.cfg.breaker_auto:
             for n, name in self.bk_inputs.items():
                 if inp.name == name:
                     return self.wfield(n).breaker.closed
+        if inp.name in self.sl_inputs:
+            return self.sl_inputs[inp.name]
         return inp.raw
 
     def set_input(self, name: str, value: bool) -> None:
@@ -225,8 +245,9 @@ class Relay787Engine(RelayEngine):
             return
         v = self.vals
         for n in range(1, 5):
-            trip_coil = any(v.get(k, 0.0) for k in self.coils[n]["trip"])
-            close_coil = any(v.get(k, 0.0) for k in self.coils[n]["close"])
+            sl = n in self.sl_windings                 # associado no SystemLab: TRIP/CLOSE vêm do diagrama
+            trip_coil = not sl and any(v.get(k, 0.0) for k in self.coils[n]["trip"])
+            close_coil = not sl and any(v.get(k, 0.0) for k in self.coils[n]["close"])
             self.wfield(n).step_breaker(dt, bool(trip_coil), bool(close_coil))
         if self._analog_off_pending and not self.field.breaker.closed:
             self._analog_off_pending = False

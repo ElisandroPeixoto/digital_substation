@@ -15,9 +15,50 @@ export function relayIeds(els: El[], sessions: SessionBrief[]): IedOpt[] {
 const nextId = (a: { id: number }[]) => Math.max(0, ...a.map((x) => x.id)) + 1
 const relayLabel = (o: IedOpt) => `${o.name}${o.s ? ` · ${(o.s.device || o.s.relay_id).slice(0, 24)}` : ' (relé encerrado)'}`
 
+/** Sinalização fixa do disjuntor: a posição (1 = fechado) vai para as entradas digitais escolhidas, uma por relé. */
+function BreakerStatusSignal({ el, ieds, closed, onChange }: { el: El; ieds: IedOpt[]; closed: boolean; onChange: Upd }) {
+  const list = el.bkst ?? []
+  const set = (id: number, f: (r: RelayOut) => RelayOut) => onChange((x) => ({ ...x, bkst: (x.bkst ?? []).map((r) => (r.id === id ? f(r) : r)) }))
+  const add = () => onChange((x) => ({ ...x, bkst: [...(x.bkst ?? []), { id: nextId(x.bkst ?? []), ied: ieds.length === 1 ? ieds[0].id : undefined }] }))
+  const remove = (id: number) => onChange((x) => ({ ...x, bkst: (x.bkst ?? []).filter((r) => r.id !== id) }))
+  return (
+    <div className="sl-io-item sl-io-fixed">
+      <div className="row">
+        <b>Estado do Disjuntor</b>
+        <span className="sl-io-fix-tag" title="Sinalização fixa do disjuntor: não pode ser removida">fixa</span>
+        <span className="spacer" />
+        <span className={`bk bk-${closed ? 'closed' : 'open'}`}>{closed ? 'FECHADO' : 'ABERTO'}</span>
+      </div>
+      {list.map((r) => {
+        const o = ieds.find((x) => x.id === r.ied)
+        return (
+          <div key={r.id}>
+            <div className="row">
+              <select className="numinput" value={r.ied ?? ''} onChange={(e) => set(r.id, (y) => ({ ...y, ied: e.target.value === '' ? undefined : Number(e.target.value), out: undefined }))}>
+                <option value="">— relé —</option>
+                {ieds.map((x) => <option key={x.id} value={x.id} disabled={x.id !== r.ied && list.some((y) => y.ied === x.id)}>{relayLabel(x)}</option>)}
+              </select>
+              <select className="numinput" value={r.out ?? ''} disabled={!o?.s} onChange={(e) => set(r.id, (y) => ({ ...y, out: e.target.value || undefined }))}>
+                <option value="">— entrada digital —</option>
+                {r.out && !o?.s?.inputs?.includes(r.out) && <option value={r.out}>{r.out}</option>}
+                {(o?.s?.inputs ?? []).map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+              <button className="danger" onClick={() => remove(r.id)} aria-label="Remover relé">✕</button>
+            </div>
+            {r.ied != null && !o?.s && <p className="hint warn">⚠ O relé deste IED foi encerrado: o estado não chega a nenhuma entrada.</p>}
+          </div>
+        )
+      })}
+      <button onClick={add} disabled={!ieds.length || list.length >= ieds.length}><span className="ic">＋</span><span>Relé</span></button>
+    </div>
+  )
+}
+
 /** Sinalizações internas do equipamento: cada uma liga uma entrada digital de um relé e pode ser atuada daqui. */
-export function SignalsEditor({ el, ieds, onChange, onFire, hints }: {
+export function SignalsEditor({ el, ieds, onChange, onFire, hints, closed }: {
   el: El; ieds: IedOpt[]; onChange: Upd; onFire: (sg: EquipSignal, on: boolean) => void; hints: boolean
+  /** Disjuntor: posição atual (mostra a sinalização fixa Estado do Disjuntor). */
+  closed?: boolean
 }) {
   const list = el.sigs ?? []
   const set = (id: number, f: (s: EquipSignal) => EquipSignal) => onChange((x) => ({ ...x, sigs: (x.sigs ?? []).map((s) => (s.id === id ? f(s) : s)) }))
@@ -30,8 +71,11 @@ export function SignalsEditor({ el, ieds, onChange, onFire, hints }: {
         <p className="hint">
           Sinalizações internas (ex.: disparo do relé de gás, alarme de temperatura, mola descarregada) ligadas a uma entrada digital do relé
           associado. "Atuar" energiza a entrada no DigitalRelay; "Normalizar" a desenergiza.
+          {el.kind === 'breaker' && <> A sinalização fixa <b>Estado do Disjuntor</b> leva a posição (1 = fechado) à entrada escolhida em cada
+            relé; num relé que monitora este disjuntor ela passa a ser a entrada de estado dele (no lugar da 52A do DigitalRelay).</>}
         </p>
       )}
+      {el.kind === 'breaker' && <BreakerStatusSignal el={el} ieds={ieds} closed={closed ?? true} onChange={onChange} />}
       {list.map((sg) => {
         const o = ieds.find((x) => x.id === sg.ied)
         const missing = sg.ied != null && !o?.s

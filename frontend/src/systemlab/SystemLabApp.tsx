@@ -612,7 +612,9 @@ export function SystemLabApp() {
       }
       const trip = (b.trip ?? []).flatMap(ref)
       const close = (b.close ?? []).flatMap(ref)
-      if (monitors.length || trip.length || close.length) out.push({ key: String(b.id), closed: flag(b, 'closed'), monitors, trip, close })
+      const status = (b.bkst ?? []).flatMap(ref)
+      if (monitors.length || trip.length || close.length || status.length)
+        out.push({ key: String(b.id), name: b.name, closed: flag(b, 'closed'), monitors, trip, close, status })
     }
     return out
   }, [dg.els, sessions])
@@ -1560,6 +1562,7 @@ export function SystemLabApp() {
             )}
             {(selEl.kind === 'breaker' || selEl.kind === 'transformer' || selEl.kind === 'transformer3') && (
               <SignalsEditor el={selEl} ieds={relayIeds(dg.els, sessions)} hints={hints} onChange={(f) => updateEl(selEl.id, f)}
+                closed={selEl.kind === 'breaker' ? flag(selEl, 'closed') : undefined}
                 onFire={(sg, v) => fireSig(selEl.id, sg, v)} />
             )}
             <Results el={selEl} r={selRes} />

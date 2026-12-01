@@ -86,3 +86,48 @@ def test_reconfigurar_mantem_a_posicao():
     assert not net.breakers["7"].closed and net.breakers["7"].trip == []
     net.configure([])
     assert net.breakers == {}
+
+
+def test_disjuntor_do_systemlab_ignora_as_bobinas_do_proprio_rele():
+    net, ss, lin, tr = setup(trip=[{"sid": "lin", "var": "OUT102"}], name="52-1")
+    run(net, ss, 0.1)
+    assert lin.sl_windings == {1} and tr.sl_windings == {2}
+    lin.set_bit("LB7", "pulse")                       # OUT102 vale (escolhida no SystemLab)
+    run(net, ss, 0.3)
+    assert not net.breakers["7"].closed
+    for _ in range(100):
+        if not lin.vals["OUT102"]:
+            break
+        run(net, ss, 0.1)
+    net.set_position("7", True)
+    run(net, ss, 0.05)
+    lin.vals["OUT101"] = 1.0                          # bobina TRIP do próprio 311C: não move o disjuntor do SystemLab
+    lin._breaker_stage(DT)
+    assert lin.field.breaker.closed and not lin.field.breaker.moving
+    ln = net.links("lin", ss)
+    assert ln[0]["name"] == "52-1" and ln[0]["winding"] == 1 and ln[0]["trip"][0]["var"] == "OUT102" and ln[0]["trip"][0]["own"]
+    assert net.links("tr", ss)[0]["winding"] == 2 and not net.links("tr", ss)[0]["trip"][0]["own"]
+    net.configure([])
+    run(net, ss, 0.01)
+    assert lin.sl_windings == set()                   # desassociado: as bobinas voltam a valer
+
+
+def test_estado_do_disjuntor_vai_para_a_entrada_escolhida():
+    net, ss, lin, tr = setup(status=[{"sid": "lin", "var": "IN102"}, {"sid": "tr", "var": "IN205"}])
+    run(net, ss, 0.1)
+    assert lin.bk_input == "IN102" and tr.bk_inputs[2] == "IN205"   # vira a entrada de estado do relé monitor
+    assert lin.vals["IN102"] == 1 and tr.vals["IN205"] == 1
+    net.set_position("7", False)
+    run(net, ss, 0.1)
+    assert lin.vals["IN102"] == 0 and tr.vals["IN205"] == 0
+    st = net.links("lin", ss)[0]["status"]
+    assert st[0]["var"] == "IN102" and st[0]["own"]
+    # relé que não monitora o disjuntor: a entrada só acompanha a posição
+    net.configure([{"key": "7", "monitors": [{"sid": "lin"}], "status": [{"sid": "tr", "var": "IN206"}]}])
+    run(net, ss, 0.1)
+    assert lin.bk_input == "IN101" and tr.sl_inputs == {"IN206": False}
+    if "IN206" in tr.inputs:
+        assert tr.vals["IN206"] == 0
+    net.set_position("7", True)
+    run(net, ss, 0.1)
+    assert tr.sl_inputs == {"IN206": True}

@@ -490,7 +490,9 @@ async def get_panel(sid: str) -> dict:
                     # variáveis em uso e as deduzidas dos ajustes (mostradas como padrão no cartão Disjuntor (campo))
                     "trip_vars": eng.trip_outs, "close_vars": eng.close_outs, "status_var": eng.bk_input,
                     "auto_trip": eng.auto_trip_outs, "auto_close": eng.auto_close_outs, "auto_status": eng.auto_bk_input,
-                    "windings": eng.breaker_windings() if eng.model == "787" else None},
+                    "windings": eng.breaker_windings() if eng.model == "787" else None,
+                    # disjuntores do SystemLab que este relé monitora: comandados só pelo diagrama (TRIP/CLOSE de lá)
+                    "systemlab": manager.bk.links(sid, manager.sessions)},
         "status": {
             "group": eng.group, "trip": eng.b("TRIP"), "close": eng.b("CLOSE"), "cf": eng.b("CF"),
             "recloser": eng.rc.state if eng.vals.get("79RS", 0) + eng.vals.get("79CY", 0) + eng.vals.get("79LO", 0) else "-",

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { labelOf, type Texts } from '../customTexts'
-import type { PanelData, SessionInfo, SimConfig } from '../types'
+import type { PanelData, SessionInfo, SimConfig, SlLink, SlLinkRef } from '../types'
 import { injectionUrl } from './InjectionWindow'
 import { BitsCards } from './BitsCards'
 import { MeasurementCard } from './MeasurementCard'
@@ -25,6 +25,41 @@ function VarField({ label, value, auto, hint, onCommit }: { label: string; value
   )
 }
 
+/** Saídas de TRIP/CLOSE escolhidas no SystemLab (as deste relé e as de outros relés do diagrama). */
+function SlRefs({ refs }: { refs: SlLinkRef[] }) {
+  if (!refs.length) return <span className="muted">nenhuma</span>
+  return (
+    <>
+      {refs.map((r) => (
+        <span key={`${r.sid}.${r.var}`} className={`sl-ref mono ${r.on ? 'on' : ''} ${r.valid ? '' : 'off'}`}
+          title={r.valid ? (r.on ? 'Saída ativa' : '') : 'Simular disjuntor desligado neste relé: a saída é ignorada'}>
+          {r.own ? '' : `${r.device} · `}{r.var}
+        </span>
+      ))}
+    </>
+  )
+}
+
+/** Disjuntor associado no SystemLab: quem o abre/fecha é definido no diagrama, não aqui. */
+function SlLinkCard({ l, w787 }: { l: SlLink; w787: boolean }) {
+  return (
+    <div className="sl-link">
+      <div className="row wrap">
+        <span className="sl-link-tag">SystemLab</span>
+        <b>{l.name || `Disjuntor ${l.key}`}</b>
+        {w787 && <span className="muted mono">W{l.winding}</span>}
+        {l.trip_on && <span className="sl-io-live trip">TRIP ativo</span>}
+        {l.close_on && <span className="sl-io-live close">CLOSE ativo</span>}
+      </div>
+      <div className="row wrap"><span className="sl-link-lbl">TRIP (abertura)</span><SlRefs refs={l.trip} /></div>
+      <div className="row wrap"><span className="sl-link-lbl">CLOSE (fechamento)</span><SlRefs refs={l.close} /></div>
+      {!!l.status?.length && <div className="row wrap"><span className="sl-link-lbl">Estado do Disjuntor</span><SlRefs refs={l.status} /></div>}
+    </div>
+  )
+}
+
+const SL_HINT = 'Disjuntor associado no SystemLab: abre e fecha só pelas saídas de TRIP/CLOSE escolhidas no diagrama (propriedades do disjuntor); as variáveis de abertura/fechamento deste relé não o comandam. Para mudar, edite no SystemLab.'
+
 interface Props {
   sid: string
   info: SessionInfo
@@ -37,6 +72,8 @@ export function TestBench({ sid, info, data, texts }: Props) {
   if (!data) return <div className="bench muted">Aguardando o simulador…</div>
   const sim = data.sim
   const bkInput = data.inputs.find((i) => i.breaker)
+  const slLinks = (data.breaker.systemlab ?? []).filter((l) => l.winding === 1)
+  const slStatus = slLinks.flatMap((l) => l.status ?? []).find((r) => r.own)?.var
   const run = (p: Promise<unknown>) => p.then(() => setErr(null)).catch((e) => setErr(String(e.message ?? e)))
   const patch = (p: Partial<SimConfig>) => run(api.sim(sid, p))
 
@@ -66,7 +103,9 @@ export function TestBench({ sid, info, data, texts }: Props) {
         </div>
         {sim.breaker_auto && info.model === '787' ? (
           <>
-            {(data.breaker.windings ?? []).map((w) => (
+            {(data.breaker.windings ?? []).map((w) => {
+              const sl = (data.breaker.systemlab ?? []).filter((l) => l.winding === w.n)
+              return (
               <div key={w.n}>
                 <div className="row">
                   <b className="mono">W{w.n}</b>
@@ -76,12 +115,20 @@ export function TestBench({ sid, info, data, texts }: Props) {
                   <button onClick={() => run(api.forceBreaker(sid, false, w.n))}>Abrir (campo)</button>
                   <button onClick={() => run(api.forceBreaker(sid, true, w.n))}>Fechar (campo)</button>
                 </div>
-                <p className="hint">
-                  Abre por <b className="mono">{w.trip_vars.join(', ') || '–'}</b>, fecha por <b className="mono">{w.close_vars.join(', ') || '–'}</b>,
-                  estado em <b className="mono">{w.status_var || '–'}</b>.
-                </p>
+                {sl.length ? (
+                  <>
+                    {sl.map((l) => <SlLinkCard key={l.key} l={l} w787 />)}
+                    <p className="hint">Estado em <b className="mono">{w.status_var || '–'}</b>. {SL_HINT}</p>
+                  </>
+                ) : (
+                  <p className="hint">
+                    Abre por <b className="mono">{w.trip_vars.join(', ') || '–'}</b>, fecha por <b className="mono">{w.close_vars.join(', ') || '–'}</b>,
+                    estado em <b className="mono">{w.status_var || '–'}</b>.
+                  </p>
+                )}
               </div>
-            ))}
+              )
+            })}
             <div className="grid2">
               <NumField label="Tempo de abertura" value={sim.open_ms} unit="ms" step={10} min={1} onCommit={(v) => patch({ open_ms: v })} />
               <NumField label="Tempo de fechamento" value={sim.close_ms} unit="ms" step={10} min={1} onCommit={(v) => patch({ close_ms: v })} />
@@ -97,26 +144,43 @@ export function TestBench({ sid, info, data, texts }: Props) {
               <button onClick={() => run(api.forceBreaker(sid, false))}>Abrir (campo)</button>
               <button onClick={() => run(api.forceBreaker(sid, true))}>Fechar (campo)</button>
             </div>
+            {slLinks.map((l) => <SlLinkCard key={l.key} l={l} w787={false} />)}
             <div className="grid2">
+              {slLinks.length ? (
+                <>
+                  <label className="numfield" title={SL_HINT}><span>Variáveis de abertura</span>
+                    <input type="text" className="numinput mono bk-var" disabled value="definidas no SystemLab" /></label>
+                  <label className="numfield" title={SL_HINT}><span>Variáveis de fechamento</span>
+                    <input type="text" className="numinput mono bk-var" disabled value="definidas no SystemLab" /></label>
+                </>
+              ) : (<>
               <VarField label="Variáveis de abertura" value={sim.bk_trip ?? ''} auto={(data.breaker.auto_trip ?? []).join(', ')}
                 hint="Bits do Relay Word que abrem o disjuntor (ex.: OUT101, TRIP), separados por vírgula. Vazio = deduzidas das saídas OUTxxx."
                 onCommit={(v) => patch({ bk_trip: v })} />
               <VarField label="Variáveis de fechamento" value={sim.bk_close ?? ''} auto={(data.breaker.auto_close ?? []).join(', ')}
                 hint="Bits do Relay Word que fecham o disjuntor (ex.: OUT103, CLOSE), separados por vírgula. Vazio = deduzidas das saídas OUTxxx."
                 onCommit={(v) => patch({ bk_close: v })} />
-              <VarField label="Estado do disjuntor (entrada)" value={sim.bk_status ?? ''} auto={data.breaker.auto_status ?? ''}
+              </>)}
+              {slStatus ? (
+                <label className="numfield" title="Entrada definida na sinalização Estado do Disjuntor do SystemLab."><span>Estado do disjuntor (entrada)</span>
+                  <input type="text" className="numinput mono bk-var" disabled value={`${slStatus} (SystemLab)`} /></label>
+              ) : <VarField label="Estado do disjuntor (entrada)" value={sim.bk_status ?? ''} auto={data.breaker.auto_status ?? ''}
                 hint="Entrada digital (INxxx) que recebe a posição do disjuntor (52A). Vazio = a da equação 52A."
-                onCommit={(v) => patch({ bk_status: v })} />
+                onCommit={(v) => patch({ bk_status: v })} />}
             </div>
             <div className="grid2">
               <NumField label="Tempo de abertura" value={sim.open_ms} unit="ms" step={10} min={1} onCommit={(v) => patch({ open_ms: v })} />
               <NumField label="Tempo de fechamento" value={sim.close_ms} unit="ms" step={10} min={1} onCommit={(v) => patch({ close_ms: v })} />
             </div>
-            <p className="hint">
+            {slLinks.length ? (
+              <p className="hint">
+                Estado em <b className="mono">{data.breaker.status_var || '–'}</b>. {SL_HINT} Abertura ≥ 100 / 120 / 140 ms aciona os alarmes de tempo de abertura (níveis 1–3).
+              </p>
+            ) : <p className="hint">
               Em uso: abre por <b className="mono">{(data.breaker.trip_vars ?? []).join(', ') || '–'}</b>, fecha por{' '}
               <b className="mono">{(data.breaker.close_vars ?? []).join(', ') || '–'}</b>, estado em <b className="mono">{data.breaker.status_var || '–'}</b>.
               Campos vazios usam o que foi deduzido dos ajustes. Abertura ≥ 100 / 120 / 140 ms aciona os alarmes de tempo de abertura (níveis 1–3).
-            </p>
+            </p>}
           </>
         ) : (
           <p className="hint">Sem disjuntor simulado: a posição do disjuntor é desconsiderada (as correntes injetadas chegam sempre ao relé), as saídas não movem nada e a entrada de estado{bkInput ? ` (${bkInput.name})` : ''} é definida em Entradas digitais. No SystemLab, a posição do disjuntor deixa de ser sincronizada com este relé.</p>

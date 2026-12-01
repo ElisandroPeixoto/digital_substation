@@ -120,5 +120,4 @@ class SessionManager:
                 self.net.tick(now, self.sessions)
             if self.mb.links:
                 self.mb.tick(now, self.sessions)
-            if self.bk.breakers:
-                self.bk.tick(real, self.sessions)
+            self.bk.tick(real, self.sessions)   # mesmo sem disjuntores: limpa engine.sl_windings

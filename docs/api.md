@@ -94,9 +94,11 @@ Disjuntores do diagrama compartilhados entre relés (`backend/app/bknet.py`, ava
 
 | Método | Rota | Descrição |
 |---|---|---|
-| PUT | `/systemlab/breakers` | `{breakers: [{key, closed, monitors: [{sid, winding}], trip: [{sid, var}], close: [{sid, var}]}]}` – substitui a configuração (disjuntores existentes mantêm a posição; `closed` só vale para os novos). Retorna o estado. |
+| PUT | `/systemlab/breakers` | `{breakers: [{key, name?, closed, monitors: [{sid, winding}], trip: [{sid, var}], close: [{sid, var}], status: [{sid, var}]}]}` (`status` = sinalização Estado do Disjuntor: entradas que recebem a posição) – substitui a configuração (disjuntores existentes mantêm a posição; `closed` só vale para os novos). Retorna o estado. |
 | GET | `/systemlab/breakers` | `[{key, closed, state, operations, trip, close}]` – posição e se há TRIP/CLOSE ativo. |
 | POST | `/systemlab/breakers/{key}/position` | `{closed}` – manobra pelo diagrama, repassada aos monitores. |
+
+No `/sessions/<sid>/panel`, `breaker.systemlab` lista os disjuntores do SystemLab que o relé monitora: `[{key, name, winding, closed, state, trip: [{sid, device, var, own, valid, on}], close: [...], status: [...], trip_on, close_on}]`. Esses disjuntores não são movidos pelas bobinas do próprio relé.
 
 `GET /sessions` também devolve `inputs` e `outputs` (nomes das entradas e saídas digitais de cada relé).
 

@@ -30,6 +30,8 @@ export interface El {
   /** Disjuntor: saídas digitais de relés do diagrama que o abrem (TRIP) e fecham (CLOSE); exigem "Simular disjuntor" no relé. */
   trip?: RelayOut[]
   close?: RelayOut[]
+  /** Disjuntor: sinalização fixa "Estado do Disjuntor" – entradas digitais (`out` = INxxx) que recebem a posição (1 = fechado). */
+  bkst?: RelayOut[]
   /** IED: modelo do relé ('751', '787', '311C' ou '2440'); o 311C usa um TC, um TP e um disjuntor como o 751; no 787 o TC (W1) e os TC2/TC3 alimentam os enrolamentos 1 a 3. */
   model?: string
   /** IED: atalhos exibidos no painel flutuante, posição do painel (px no canvas) e se está expandido. */
@@ -46,7 +48,7 @@ export interface El {
 
 /** Sinalização interna de um equipamento (ex.: disparo do relé de gás) ligada à entrada digital `inp` do relé do IED `ied`. */
 export interface EquipSignal { id: number; name: string; ied?: number; inp?: string; on?: boolean }
-/** Saída digital `out` do relé do IED `ied` (comando de TRIP ou CLOSE de um disjuntor). */
+/** Saída digital `out` do relé do IED `ied` (comando de TRIP ou CLOSE de um disjuntor); em `bkst`, a entrada digital do estado. */
 export interface RelayOut { id: number; ied?: number; out?: string }
 
 /** Elementos de comunicação (não participam do cálculo elétrico). */

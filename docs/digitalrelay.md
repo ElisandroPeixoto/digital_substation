@@ -81,6 +81,9 @@ Réplica do frontal do relé (imagem de referência em `assets/relay-front-refer
     posição (alternar a entrada move o disjuntor).
   - **Desligada:** não há disjuntor: a posição é desconsiderada (as correntes injetadas chegam sempre ao relé), as saídas não movem nada e a entrada de estado fica livre em *Entradas digitais* (permite testar 52A
     divergente). No SystemLab, a posição do disjuntor monitorado deixa de ser sincronizada com o relé.
+  - **Associado no SystemLab** (Simular disjuntor ligado): o cartão mostra o nome dele e as saídas de TRIP/CLOSE escolhidas no diagrama, e as
+    variáveis de abertura/fechamento ficam travadas ("definidas no SystemLab"): o disjuntor só abre/fecha pelo SystemLab (no 787, por enrolamento).
+    Com a sinalização *Estado do Disjuntor* do SystemLab apontando para este relé, a entrada de estado também é a escolhida lá (campo travado).
   Aberturas ≥ 100/120/140 ms acionam os alarmes de tempo de abertura (níveis 1–3) do ajuste v1.24. No SEL-787 o cartão mostra um
   disjuntor por enrolamento (W1…W4: estado, operações, bobinas `TRIPn`/`TRIPXFMR` e `CLOSEn`, entrada `52An`, Abrir/Fechar (campo)) e os
   tempos; as variáveis não são editáveis.
