@@ -40,3 +40,11 @@ def test_arquivos_do_pwa_existem_e_manifest_valido():
     for f in ("sw.js", "offline.html"):
         assert (ROOT / "assets" / f).is_file()
     assert "/api" in (ROOT / "assets/sw.js").read_text(encoding="utf-8")        # o service worker não intercepta a API
+
+
+def test_build_info_com_bom_do_powershell(tmp_path, monkeypatch):
+    """O build-exe.ps1 grava o build_info.json em UTF-8 com BOM: o launcher precisa mostrar o commit mesmo assim."""
+    (tmp_path / "build_info.json").write_text('{"commit": "abc1234", "date": "2026-12-01 21:53"}', encoding="utf-8-sig")   # com BOM
+    monkeypatch.setattr(launcher, "BASE", tmp_path)
+    monkeypatch.setattr(launcher, "FROZEN", True)
+    assert launcher.version_info()["commit"] == "abc1234"

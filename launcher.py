@@ -166,7 +166,7 @@ def version_info() -> dict:
         ch = {"version": version, "date": "", "notes": []}
     build: dict = {}
     try:
-        build = json.loads((BASE / "build_info.json").read_text(encoding="utf-8"))
+        build = json.loads((BASE / "build_info.json").read_text(encoding="utf-8-sig"))      # o PowerShell grava com BOM
     except (OSError, ValueError):
         pass
     commit = build.get("commit") or ""
