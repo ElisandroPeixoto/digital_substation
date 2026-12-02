@@ -270,6 +270,8 @@ O **Disjuntor** e a **Chave seccionadora** têm o parâmetro **Circuito CC** (de
 
 **Modo do inversor:** *Automático* (padrão, comportamento original: segue a rede com P/Q constantes; em ilha CA sem fonte, o primeiro inversor apto forma a rede), *Seguidor de rede* (nunca forma a rede; sem fonte ou formador na ilha fica sem tensão CA) e *Formador de rede* (fonte de tensão com 5 % de impedância interna). **Vários formadores na mesma ilha operam em paralelo** e dividem a carga conforme as impedâncias do caminho (ex.: duas baterias nos enrolamentos S e T de um transformador de 3 enrolamentos, ambas descarregando); o ângulo de cada formador acompanha a defasagem dos transformadores entre eles, então não há circulação de potência por causa do índice horário. Formador com fonte na ilha opera em paralelo com a rede. Se a tensão do sistema em um terminal do transformador diferir mais de 20 % da nominal do enrolamento, o painel avisa (impedâncias fora de escala).
 
+**Bases de tensão conflitantes:** a base de tensão (kV) de cada nó é propagada a partir das fontes pela relação dos transformadores, sem olhar a posição das chaves. Se um laço de transformadores tem relações cuja composição não é 1 (ex.: o TR2 de 69/13,8 kV ligado a uma barra de 34,5 kV, em paralelo com o 09T2 de 34,5/13,8 kV, que alimentam a mesma barra de 13,8 kV), o mesmo ponto recebe duas bases (13,8 e 6,9 kV): o lado na base errada mostra tensões e correntes fora de escala (as potências ficam certas), e TCs e relés herdam o erro. O solver avisa no **Resumo do sistema** (com os elementos que unem as duas bases e os transformadores do laço) e na seção Resultados desses elementos, mesmo com o transformador de reserva desligado; o aviso só aparece com a simulação em execução (as bases dependem das fontes). Correção: ajuste as tensões nominais do transformador ou desfaça a ligação.
+
 ## Play, Pause e relógio
 
 A barra superior do SystemLab tem **▶ Play / ⏸ Pause**, **⏹ Parar**, a **velocidade** (0,5× a 10×) e o **relógio** da simulação (mesmo formato das preferências do DigitalRelay: segundos ou hh:mm:ss:mmm).
@@ -326,3 +328,13 @@ No **IED**, **TP (tensões)** alimenta VA/VB/VC do relé: TP trifásico entrega 
 **Frequência:** a frequência nominal do sistema (60 ou 50 Hz) fica nas Configurações (⚙, salva em `systemlab.settings` e no JSON exportado). Cada fonte pode ter a sua frequência (campo `freq`; vazio ou 0 = nominal). O solver atribui a cada ilha elétrica a frequência da sua fonte (ilha formada só por inversor = nominal) e o resultado vai em `extra.freq`. O IED lê a frequência da ilha do seu TP de tensões (ou do TC) e a do TP de sincronismo (FS), que são enviadas ao relé associado (`freq` e `vs_freq`): uma fonte fora da nominal do outro lado do disjuntor gera escorregamento para o 25. Na tela, a fonte mostra a frequência quando ela difere da nominal.
 
 **Exportar JSON:** o arquivo recebe o título da simulação como nome (caracteres inválidos viram `_`). **Limpar SER dos relés** (Resumo do sistema): apaga o SER de todos os relés do DigitalRelay associados aos IEDs da simulação; fica desativado sem nenhum IED associado.
+
+
+## Atalhos de teclado
+
+O botão **Atalhos de teclado** do Resumo do sistema abre a lista completa (a mesma tabela, `SHORTCUTS` em `SystemLabApp.tsx`; atualize-a ao criar um atalho).
+
+- **Ctrl + Z** desfaz a última alteração do diagrama. O histórico guarda até 100 estados; mudanças seguidas (arrastar um elemento, digitar um nome) valem um passo só. Não entram no histórico as mudanças que não são edição do usuário: a posição do disjuntor que vem do relé (trip, fechamento) e a sinalização atuada/normalizada. Desfazer uma manobra de disjuntor feita pelo usuário reenvia a posição aos relés.
+- **B** abre ou fecha o disjuntor sob o mouse; sem disjuntor sob o mouse, os disjuntores selecionados (cada um é invertido).
+- Já existentes: Delete/Backspace (apagar), Ctrl+A, Ctrl+C/Ctrl+V, Shift+R (girar), P (Pan), E e R (abas), Espaço + arrastar (mover a vista), roda (zoom), Esc, duplo clique (abrir/fechar disjuntor e chave).
+- Atalhos de letra não valem com o foco em um campo de texto.

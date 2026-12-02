@@ -54,6 +54,8 @@ export interface ElResult {
   extra: Record<string, number>
   /** Observação de estado (ex.: inversor limitado pelo SOC). */
   note?: string
+  /** Aviso de modelagem do diagrama (ex.: bases de tensão conflitantes num laço de transformadores). */
+  warn?: string
   /** Tensão de base (kV, fase-fase) de cada terminal, para exibir em pu. */
   kvb?: number[]
 }
@@ -63,6 +65,8 @@ export interface Solution {
   /** Nó elétrico de cada terminal (`id:índice`) e se está energizado, para colorir as ligações. */
   nodeEnergized: Map<string, boolean>
   totals: { gen: number; genQ: number; load: number; loadQ: number; loss: number }
+  /** Avisos de modelagem do diagrama (ex.: bases de tensão conflitantes), mostrados no Resumo do sistema. */
+  warnings: string[]
   /** Estudo de falta (só com `withFault` e uma Falta aplicada em ponto energizado); `res` já traz as grandezas em falta. */
   fault?: FaultStudy | null
 }
@@ -168,6 +172,70 @@ function t3Info(e: El, zscale: number): T3Info {
   }
 }
 
+/** Ligação entre dois nós na propagação das bases de tensão (`el` = elemento que a faz). */
+type BaseEdge = { to: number; ratio: number; ang: number; el?: El }
+export interface BaseConflict {
+  /** Elementos (disjuntor, chave, TC…) cujas ligações fecham o laço e unem duas bases diferentes. */
+  els: El[]
+  kvA: number
+  kvB: number
+  /** Transformadores do laço (o erro costuma estar na relação ou na tensão nominal de um deles). */
+  trafos: El[]
+}
+
+/**
+ * Bases de tensão conflitantes: a base de cada nó vem da fonte pela relação dos transformadores; se um laço de transformadores tem relações cuja
+ * composição não é 1 (ex.: um 69/13,8 kV ligado numa barra de 34,5 kV em paralelo com um 34,5/13,8 kV), o mesmo ponto recebe duas bases, e o lado que
+ * fica na base "errada" mostra tensões (kV) e correntes (A) fora de escala. A base propagada ignora a posição das chaves, então o conflito aparece
+ * mesmo com o transformador de reserva desligado. Ligações em conflito entre as mesmas duas bases (ex.: disjuntor e a chave de by-pass dele) saem
+ * num só item; os transformadores do laço são os do caminho entre os dois lados pelas ligações coerentes (a árvore da propagação).
+ */
+function findBaseConflicts(adj: Map<number, BaseEdge[]>, base: Map<number, number>): BaseConflict[] {
+  const bad: { a: number; b: number; el: El; kvA: number; kvB: number }[] = []
+  const badKey = new Set<string>()
+  const ek = (el: El, a: number, b: number) => `${el.id}:${Math.min(a, b)}:${Math.max(a, b)}`
+  for (const [a, list] of adj) {
+    for (const ed of list) {
+      const ba = base.get(a)
+      const bb = base.get(ed.to)
+      if (!ba || !bb || !ed.el) continue
+      const exp = ba * ed.ratio
+      if (Math.abs(bb - exp) <= 0.005 * Math.max(bb, exp) || badKey.has(ek(ed.el, a, ed.to))) continue
+      badKey.add(ek(ed.el, a, ed.to))
+      bad.push({ a, b: ed.to, el: ed.el, kvA: ba, kvB: bb })
+    }
+  }
+  if (!bad.length) return []
+  const groups = new Map<string, BaseConflict>()
+  for (const c of bad) {
+    // caminho de `a` a `b` só por ligações coerentes
+    const prev = new Map<number, { from: number; el?: El }>([[c.a, { from: -1 }]])
+    const q = [c.a]
+    while (q.length && !prev.has(c.b)) {
+      const n = q.shift()!
+      for (const e2 of adj.get(n) ?? []) {
+        if (prev.has(e2.to) || (e2.el && badKey.has(ek(e2.el, n, e2.to)))) continue
+        prev.set(e2.to, { from: n, el: e2.el })
+        q.push(e2.to)
+      }
+    }
+    const trafos = new Map<number, El>()
+    if (c.el.kind === 'transformer' || c.el.kind === 'transformer3') trafos.set(c.el.id, c.el)
+    for (let n = c.b; prev.has(n) && prev.get(n)!.from >= 0; n = prev.get(n)!.from) {
+      const el = prev.get(n)!.el
+      if (el && (el.kind === 'transformer' || el.kind === 'transformer3')) trafos.set(el.id, el)
+    }
+    const lo = Math.min(c.kvA, c.kvB)
+    const hi = Math.max(c.kvA, c.kvB)
+    const key = `${lo.toFixed(3)}:${hi.toFixed(3)}`
+    const g = groups.get(key) ?? { els: [], kvA: hi, kvB: lo, trafos: [] }
+    if (!g.els.some((e) => e.id === c.el.id)) g.els.push(c.el)
+    for (const t of trafos.values()) if (!g.trafos.some((x) => x.id === t.id)) g.trafos.push(t)
+    groups.set(key, g)
+  }
+  return [...groups.values()]
+}
+
 /** `ph`: defasagem (°) do transformador (a corrente em a é y·(Va − e^{jph}·Vb)). */
 interface Branch { a: number; b: number; y: Cx; ph?: number }
 
@@ -266,25 +334,25 @@ export function solve(allEls: El[], allWires: Wire[], energize = true, withFault
 
   // ---- bases de tensão (kV) por nó: a partir das fontes, trocando de base nos transformadores
   const base = new Map<number, number>()
-  const adj = new Map<number, { to: number; ratio: number; ang: number }[]>()
+  const adj = new Map<number, { to: number; ratio: number; ang: number; el?: El }[]>()
   /** `shift` (°): a tensão de b atrasa a de a (índice horário do transformador); usado para alinhar o ângulo dos formadores de rede. */
-  const link = (a: number, b: number, ratio: number, shift = 0) => {
+  const link = (a: number, b: number, ratio: number, shift = 0, el?: El) => {
     if (!adj.has(a)) adj.set(a, [])
     if (!adj.has(b)) adj.set(b, [])
-    adj.get(a)!.push({ to: b, ratio, ang: -shift })
-    adj.get(b)!.push({ to: a, ratio: 1 / ratio, ang: shift })
+    adj.get(a)!.push({ to: b, ratio, ang: -shift, el })
+    adj.get(b)!.push({ to: a, ratio: 1 / ratio, ang: shift, el })
   }
   for (const e of els) {
-    if (e.kind === 'breaker' || e.kind === 'switch' || e.kind === 'tc' || e.kind === 'line') link(node(e, 0), node(e, 1), 1)
+    if (e.kind === 'breaker' || e.kind === 'switch' || e.kind === 'tc' || e.kind === 'line') link(node(e, 0), node(e, 1), 1, 0, e)
     if (e.kind === 'transformer') {
       const v1 = Math.max(num(e, 'v1'), 1e-6)
-      link(node(e, 0), node(e, 1), Math.max(num(e, 'v2'), 1e-6) / v1, trafoShift(e))
+      link(node(e, 0), node(e, 1), Math.max(num(e, 'v2'), 1e-6) / v1, trafoShift(e), e)
     }
     if (e.kind === 'transformer3') {
       const v1 = Math.max(num(e, 'v1'), 1e-6)
       const g3 = t3group(e)
-      link(node(e, 0), node(e, 1), Math.max(num(e, 'v2'), 1e-6) / v1, g3.clk[1] * 30)
-      link(node(e, 0), node(e, 2), Math.max(num(e, 'v3'), 1e-6) / v1, g3.clk[2] * 30)
+      link(node(e, 0), node(e, 1), Math.max(num(e, 'v2'), 1e-6) / v1, g3.clk[1] * 30, e)
+      link(node(e, 0), node(e, 2), Math.max(num(e, 'v3'), 1e-6) / v1, g3.clk[2] * 30, e)
     }
   }
   const queue: number[] = []
@@ -301,6 +369,7 @@ export function solve(allEls: El[], allWires: Wire[], energize = true, withFault
     }
   }
   const bk = (n: number) => base.get(n) ?? 0
+  const baseConflicts = findBaseConflicts(adj, base)
 
   // ângulo de referência por nó: parte do ângulo das fontes (e, em ilhas sem fonte, do primeiro formador de rede, em 0°) e segue a defasagem dos
   // transformadores; assim formadores em paralelo, de lados diferentes de um transformador, ficam em fase e dividem a carga em vez de circular potência
@@ -613,7 +682,18 @@ export function solve(allEls: El[], allWires: Wire[], energize = true, withFault
     r.kvb = Array.from({ length: nPorts(e) }, (_, k) => bk(node(e, k)))
     res.set(e.id, r)
   }
-  const out: Solution = { res, nodeEnergized, totals }
+  const warnings: string[] = []
+  for (const c of baseConflicts) {
+    const names = c.trafos.map((t) => `"${t.name}"`)
+    const who = c.els.map((e) => `"${e.name}"`).join(', ')
+    warnings.push(
+      `Bases de tensão conflitantes: ${who} ${c.els.length > 1 ? 'ligam' : 'liga'} ${c.kvA.toFixed(2)} kV a ${c.kvB.toFixed(2)} kV. Há mais de um caminho entre as mesmas barras com relações de transformação diferentes` +
+      (names.length ? ` (transformadores no laço: ${names.join(', ')})` : '') +
+      '. Um dos lados fica na base errada (kV e A fora de escala, TC e relé inclusive); confira as tensões nominais e as ligações desses transformadores.')
+    const w = `Base de tensão conflitante: ${c.kvA.toFixed(2)} kV × ${c.kvB.toFixed(2)} kV (laço de transformadores com relações diferentes).`
+    for (const e of [...c.els, ...c.trafos]) { const r = res.get(e.id); if (r && !r.warn) r.warn = w }
+  }
+  const out: Solution = { res, nodeEnergized, totals, warnings }
   // frequência de cada ilha CA: a da (primeira) fonte da ilha; ilha formada só por inversor = nominal
   const islandF = new Map<number, number>()
   for (const e of els) if (e.kind === 'source') {

@@ -5,6 +5,7 @@ import asyncio
 import cmath
 import math
 import contextlib
+import mimetypes
 import re
 import signal
 import sys
@@ -929,6 +930,8 @@ async def mb_clear() -> dict:
 
 
 # ---------------------------------------------------------------- frontend
+mimetypes.add_type("application/manifest+json", ".webmanifest")      # PWA (o Windows pode não conhecer o tipo)
+mimetypes.add_type("text/javascript", ".js")
 if FRONTEND_DIST.is_dir():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
 

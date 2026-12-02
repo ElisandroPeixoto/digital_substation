@@ -46,6 +46,7 @@ docs/       um .md por app (digitalrelay.md, phaseengine.md, systemlab.md, overc
 Padrões SEL-751.rdb                 arquivo de exemplo (20 ajustes) – usado pelos testes (arquivos *.rdb são ignorados pelo git)
 Padrões SEL-751 (extraído)/         extração manual feita no início (dado de referência, não é usada pelo código)
 run.ps1                             instala, compila o frontend e sobe em http://127.0.0.1:8000
+launcher.py / build-exe.ps1          launcher (janela com apps, Executar/Sobre/Encerrar) e geração do Eclipse.exe; PWA em assets/ (manifest, sw.js, offline.html); ver docs/arquitetura.md
 ```
 
 ### Backend (`backend/app`)

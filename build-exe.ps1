@@ -29,12 +29,19 @@ if ($LASTEXITCODE -ne 0) { throw "pip install pyinstaller falhou." }
 $out = Join-Path $root 'release'
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory $out | Out-Null
+# dados do build para a tela Sobre do launcher
+$commit = (git -C $root rev-parse --short HEAD) 2>$null
+@{ commit = "$commit"; date = (Get-Date -Format 'yyyy-MM-dd HH:mm') } | ConvertTo-Json | Set-Content -Encoding UTF8 "$out\build_info.json"
 & $py -m PyInstaller --noconfirm --clean --onedir --noconsole --name Eclipse `
     --icon "$root\assets\eclipse.ico" `
     --distpath "$out\dist" --workpath "$out\build" --specpath $out `
     --paths "$root\backend" `
     --add-data "$root\frontend\dist;frontend\dist" `
     --add-data "$root\assets\eclipse.ico;assets" `
+    --add-data "$root\assets\eclipse-logo.png;assets" `
+    --add-data "$root\assets\app-icons;assets\app-icons" `
+    --add-data "$root\CHANGELOG.md;." `
+    --add-data "$out\build_info.json;." `
     --collect-submodules uvicorn --collect-submodules anyio `
     --hidden-import multipart --hidden-import python_multipart --hidden-import h11 `
     "$root\launcher.py"

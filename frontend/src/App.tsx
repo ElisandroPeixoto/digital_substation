@@ -1,3 +1,4 @@
+import { buildRelayExport, downloadJson } from './eclipse/exportAll'
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api'
 import { usePoll } from './hooks'
@@ -38,39 +39,9 @@ const TABS: [Tab, string][] = [
 ]
 const STORAGE = 'sel751.sim'
 
-/** Lê uma chave JSON do localStorage (null se ausente ou inválida). */
-function readLocal(key: string): unknown {
-  try { return JSON.parse(localStorage.getItem(key) ?? 'null') } catch { return null }
-}
-
-/** Exporta o IED simulado: ajustes (com as edições), arquivos originais e estado vindos do backend, mais o que só existe no
- *  navegador — textos personalizados (entradas, saídas, VB/RB/CB) e títulos dos botões do frontal. */
-async function buildExport(sid: string, relayId: string) {
-  const data = await api.exportSession(sid)
-  return {
-    ...data,
-    exported_at: new Date().toISOString(),
-    front_panel: {
-      texts: readLocal(`sel751.texts.${relayId}`) ?? {},           // textos ajustados (aba Textos / frontal)
-      pb_titles: readLocal(`sel751.pbtitles.${relayId}`),          // textos centrais dos botões PB1–PB8 (null = padrão)
-    },
-  }
-}
-
-function download(obj: unknown, name: string) {
-  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' })
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
-  a.download = `${name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'ied'}.json`
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
-}
-
 async function exportRelay(sid: string, relayId: string, device: string) {
   try {
-    download(await buildExport(sid, relayId), device || relayId)
+    downloadJson(await buildRelayExport(sid, relayId), device || relayId)
   } catch (e) {
     window.alert('Falha ao exportar: ' + (e instanceof Error ? e.message : String(e)))
   }
@@ -84,8 +55,8 @@ async function exportAllRelays() {
     const all = await api.sessions()
     if (all.length === 0) { window.alert('Nenhum relé em execução para exportar.'); return }
     const relays = []
-    for (const s of all) relays.push(await buildExport(s.id, s.relay_id))
-    download({ format: BUNDLE_FORMAT, version: 1, exported_at: new Date().toISOString(), relays }, `digitalrelay-${all.length}-reles-${new Date().toISOString().slice(0, 10)}`)
+    for (const s of all) relays.push(await buildRelayExport(s.id, s.relay_id))
+    downloadJson({ format: BUNDLE_FORMAT, version: 1, exported_at: new Date().toISOString(), relays }, `digitalrelay-${all.length}-reles-${new Date().toISOString().slice(0, 10)}`)
   } catch (e) {
     window.alert('Falha ao exportar: ' + (e instanceof Error ? e.message : String(e)))
   }

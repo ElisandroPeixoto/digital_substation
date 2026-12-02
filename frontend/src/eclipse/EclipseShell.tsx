@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { APPS } from './apps'
 import { useTheme } from './theme'
+import { exportSimulation } from './exportAll'
 import { APP_VERSION, BUILD_DATE, GIT_COMMIT, VERSION_HISTORY } from './version'
 
 export type Route = 'home' | 'about' | 'versions' | 'digitalrelay' | 'phaseengine' | 'systemlab' | 'overcurrent' | 'iec61850' | 'mbitconfig' | 'scada'
@@ -40,6 +41,30 @@ function AppSwitcher({ route }: { route: Route }) {
   )
 }
 
+/** Exporta a simulação inteira (relés, SystemLab, IEC61850, Mirrored Bits, SCADA e interconexões) num único JSON. */
+function ExportAll() {
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  useEffect(() => {
+    if (!msg) return
+    const t = window.setTimeout(() => setMsg(null), msg.ok ? 6000 : 9000)
+    return () => window.clearTimeout(t)
+  }, [msg])
+  const run = async () => {
+    setBusy(true)
+    try { setMsg({ ok: true, text: `Exportado: ${await exportSimulation()}.` }) } catch (e) { setMsg({ ok: false, text: 'Falha ao exportar: ' + (e instanceof Error ? e.message : String(e)) }) }
+    setBusy(false)
+  }
+  return (
+    <div className="ecl-export">
+      <button onClick={run} disabled={busy} title="Baixa um único JSON com toda a simulação: relés do DigitalRelay, diagrama do SystemLab, IEC61850, Mirrored Bits, SCADA e todas as interconexões entre eles">
+        {busy ? 'Exportando…' : '⬇ Exportar simulação'}
+      </button>
+      {msg && <div className={`ecl-export-msg ${msg.ok ? '' : 'err'}`} role="status">{msg.text}</div>}
+    </div>
+  )
+}
+
 export function EclipseHeader({ route }: { route: Route }) {
   const [theme, toggle] = useTheme()
   return (
@@ -53,6 +78,7 @@ export function EclipseHeader({ route }: { route: Route }) {
         <a href="#/about" className={route === 'about' || route === 'versions' ? 'active' : ''}>Sobre</a>
       </nav>
       <AppSwitcher route={route} />
+      <ExportAll />
       <button className="theme-toggle" onClick={toggle} title={theme === 'dark' ? 'Mudar para modo claro' : 'Mudar para modo escuro'} aria-label="Alternar modo claro/escuro">
         {theme === 'dark' ? '☀' : '☾'}
       </button>

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Eclipse – servidor parado</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #1A202C; color: #E2E8F0; font-family: 'Segoe UI', system-ui, sans-serif; }
+  main { max-width: 460px; padding: 24px; text-align: center; }
+  img { width: 72px; height: 72px; margin-bottom: 12px; }
+  h1 { font-size: 22px; margin: 0 0 8px; }
+  p { color: #A0AEC0; line-height: 1.5; margin: 8px 0; }
+  b { color: #E2E8F0; }
+  button { margin-top: 16px; padding: 8px 20px; font-size: 15px; border: 0; border-radius: 6px; background: #63B3ED; color: #1A202C; cursor: pointer; }
+  #st { font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <img src="/eclipse-icon.png" alt="" />
+  <h1>O servidor do Eclipse está parado</h1>
+  <p>A simulação roda no seu computador. Abra o <b>Eclipse (Launcher)</b> e clique em <b>Executar</b>; esta janela volta sozinha assim que o servidor responder.</p>
+  <button onclick="location.reload()">Tentar de novo</button>
+  <p id="st">Aguardando o servidor…</p>
+</main>
+<script>
+  // consulta o servidor a cada 2 s; ao responder, recarrega (volta ao Eclipse)
+  setInterval(function () {
+    fetch('/api/sessions', { cache: 'no-store' }).then(function (r) { if (r.ok) location.reload() }).catch(function () {})
+  }, 2000)
+</script>
+</body>
+</html>

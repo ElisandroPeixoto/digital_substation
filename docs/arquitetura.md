@@ -79,3 +79,26 @@ Cada equação é avaliada exatamente uma vez por ciclo (sem curto-circuito), pa
 
 O estado do relé é obtido por **polling** (`/panel` a 10 Hz; `/state`, `/dnp`, `/ser` a 2–2,5 Hz quando a aba está aberta).
 Os eventos de botão vão por `POST` em ordem (fila no cliente).
+
+
+## Executável, launcher e PWA
+
+- **Launcher** (`launcher.py`, entrada do `Eclipse.exe`): janela Tk com logo, lista dos aplicativos (ícones de `assets/app-icons/`, mesma lista de `frontend/src/eclipse/apps.ts`; `test_launcher.py` confere) e os botões *Executar*, *Sobre* e *Encerrar*. *Executar* sobe o uvicorn numa thread (porta 8000, ou a próxima livre até 8010; reaproveita um Eclipse que já esteja rodando) e abre o aplicativo com `msedge`/`chrome --app=<url>` (se o PWA estiver instalado, é a janela dele; sem Edge/Chrome, abre o navegador padrão). *Sobre* mostra só versão, data (do `CHANGELOG.md` embutido) e build = código do commit (`build_info.json`, gerado pelo `build-exe.ps1`), como no Sobre do sistema.
+- **PWA**: `assets/manifest.webmanifest` (ícones `pwa-192.png`/`pwa-512.png`), `assets/sw.js` e `assets/offline.html`, servidos na raiz (Vite `publicDir`). O registro (`main.tsx`) só ocorre na versão compilada e passa a versão em `/sw.js?v=<versão>`: cada versão tem seu cache (`eclipse-<versão>`) e apaga os antigos. O service worker nunca intercepta `/api`; a navegação (index.html) é rede primeiro, e sem servidor mostra `offline.html`, que consulta `/api/sessions` a cada 2 s e recarrega quando o servidor volta; `/assets/*` (com hash) é cache primeiro. O PWA continua dependendo do servidor local (o motor roda em Python) e fica preso à origem `127.0.0.1:8000`.
+
+
+## Exportação geral da simulação
+
+O botão **⬇ Exportar simulação** do header (`eclipse/EclipseShell.tsx`, lógica em `eclipse/exportAll.ts`) baixa um único JSON, `eclipse-simulacao-AAAAMMDD-HHMM.json`, com o estado de todos os apps. Tudo é montado no navegador (o que só existe nele, como o diagrama do SystemLab, vem do `localStorage`; o resto, da API).
+
+| Campo | Conteúdo |
+|---|---|
+| `format` / `version` | `eclipse-simulation` / 1; `exported_at`; `eclipse` = versão, build e commit |
+| `digitalrelay.relays[]` | um item por relé em execução, no formato da exportação individual (`GET /sessions/<sid>/export`: ajustes com as edições, arquivos originais, injeção, entradas, forçamentos) + `front_panel` (textos e títulos dos botões) + `sid` |
+| `systemlab` | `{format: 'eclipse-systemlab', settings, diagram}` (o mesmo do Exportar JSON do SystemLab); `null` se o diagrama está vazio |
+| `iec61850` | `project` (IEDs do SCL com as edições) e `network` (latência, perda, VLAN, IEDs com cabo cortado) |
+| `mirrored_bits.links[]` | `id`, `a`/`b` = `{sid, port}`, `cut`, `loss_pct` |
+| `scada.state` | o `scada.state` do navegador (relés monitorados, intervalo, planilhas de mapa) |
+| `connections` | as interconexões já resolvidas, com `sid` e nome do relé (`device`): SystemLab (IED ↔ relé e seus TC/TP/disjuntores, disjuntores compartilhados com monitores, TRIP/CLOSE e entradas de estado, sinalizações de equipamentos), IEC61850 (IED ↔ relé e os GOOSE publicador → assinante com os VBs), Mirrored Bits (relé/porta ↔ relé/porta) e os relés do SCADA |
+
+Todas as referências entre apps usam o id da sessão (`sid`); a tabela `digitalrelay.relays[]` traz o `sid` de cada relé. A exportação é só de leitura (não há importação do pacote geral ainda; cada app importa o seu próprio JSON).

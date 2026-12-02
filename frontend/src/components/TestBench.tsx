@@ -43,17 +43,17 @@ function SlRefs({ refs }: { refs: SlLinkRef[] }) {
 /** Disjuntor associado no SystemLab: quem o abre/fecha é definido no diagrama, não aqui. */
 function SlLinkCard({ l, w787 }: { l: SlLink; w787: boolean }) {
   return (
-    <div className="sl-link">
+    <div className="bk-sl">
       <div className="row wrap">
-        <span className="sl-link-tag">SystemLab</span>
+        <span className="bk-sl-tag">SystemLab</span>
         <b>{l.name || `Disjuntor ${l.key}`}</b>
         {w787 && <span className="muted mono">W{l.winding}</span>}
         {l.trip_on && <span className="sl-io-live trip">TRIP ativo</span>}
         {l.close_on && <span className="sl-io-live close">CLOSE ativo</span>}
       </div>
-      <div className="row wrap"><span className="sl-link-lbl">TRIP (abertura)</span><SlRefs refs={l.trip} /></div>
-      <div className="row wrap"><span className="sl-link-lbl">CLOSE (fechamento)</span><SlRefs refs={l.close} /></div>
-      {!!l.status?.length && <div className="row wrap"><span className="sl-link-lbl">Estado do Disjuntor</span><SlRefs refs={l.status} /></div>}
+      <div className="row wrap"><span className="bk-sl-lbl">TRIP (abertura)</span><SlRefs refs={l.trip} /></div>
+      <div className="row wrap"><span className="bk-sl-lbl">CLOSE (fechamento)</span><SlRefs refs={l.close} /></div>
+      {!!l.status?.length && <div className="row wrap"><span className="bk-sl-lbl">Estado do Disjuntor</span><SlRefs refs={l.status} /></div>}
     </div>
   )
 }

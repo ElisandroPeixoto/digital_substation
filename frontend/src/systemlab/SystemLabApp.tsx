@@ -443,6 +443,28 @@ function NumInput({ value, onChange, max }: { value: number; onChange: (n: numbe
 const SIDE_MIN = 300
 const SIDE_MAX = 560
 
+/** Atalhos de teclado e mouse do SystemLab (janela aberta pelo botão do Resumo do sistema). Mantenha em sincronia com o `onKey` do SystemLabApp. */
+const SHORTCUTS: { group: string; items: [string, string][] }[] = [
+  { group: 'Edição', items: [
+    ['Ctrl + Z', 'Desfaz a última alteração do diagrama (várias vezes, até 100 passos)'],
+    ['B', 'Abre ou fecha o disjuntor sob o mouse (ou os disjuntores selecionados)'],
+    ['Delete / Backspace', 'Apaga a seleção'],
+    ['Ctrl + A', 'Seleciona todos os elementos'],
+    ['Ctrl + C / Ctrl + V', 'Copia e cola a seleção (cola na posição do mouse)'],
+    ['Shift + R', 'Gira a seleção em 90°'],
+    ['Duplo clique', 'Abre ou fecha disjuntor e chave; edita o texto de um elemento Texto'],
+    ['Shift + clique / Ctrl + clique', 'Soma ou tira elementos da seleção'],
+  ] },
+  { group: 'Vista e painéis', items: [
+    ['P', 'Liga ou desliga a ferramenta Pan (mão)'],
+    ['E', 'Mostra ou recolhe a aba Elementos'],
+    ['R', 'Mostra ou recolhe a aba Propriedades e resultados'],
+    ['Espaço + arrastar', 'Move a vista (também com o botão do meio do mouse)'],
+    ['Roda do mouse', 'Zoom'],
+    ['Esc', 'Cancela a ligação em andamento, limpa a seleção e sai do Pan'],
+  ] },
+]
+
 // ------------------------------------------------------------------ app
 export function SystemLabApp() {
   const [dg, setDg] = useState<Diagram>(load)
@@ -462,6 +484,7 @@ export function SystemLabApp() {
     } catch { return { sbase: DEFAULT_SBASE, pu: false, fnom: DEFAULT_FNOM } }
   })
   const [showCfg, setShowCfg] = useState(false)
+  const [showKeys, setShowKeys] = useState(false)
   const [ioMsg, setIoMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const saveCfg = (n: Cfg) => {
@@ -590,6 +613,43 @@ export function SystemLabApp() {
     setDg((d) => ({ ...d, els: d.els.map((e) => (e.id === id ? f(e) : e)) }))
   }, [])
 
+  // ---- desfazer (Ctrl+Z): pilha de estados do diagrama. As mudanças seguidas (arrastar, digitar) são agrupadas num passo só (pausa de 350 ms).
+  const histRef = useRef<Diagram[]>([])
+  const lastRef = useRef<Diagram>(dg)                         // último estado já confirmado no histórico
+  const histTimer = useRef<number | undefined>(undefined)
+  const sameDg = (a: Diagram, b: Diagram) => a === b || JSON.stringify(a) === JSON.stringify(b)
+  useEffect(() => {
+    if (dg === lastRef.current) return
+    window.clearTimeout(histTimer.current)
+    histTimer.current = window.setTimeout(() => {
+      histTimer.current = undefined
+      const cur = dgRef.current
+      const last = lastRef.current
+      if (!sameDg(cur, last)) { histRef.current.push(last); if (histRef.current.length > 100) histRef.current.shift() }
+      lastRef.current = cur
+    }, 350)
+  }, [dg])
+  const undo = useCallback(() => {
+    let target: Diagram | undefined
+    if (histTimer.current != null) {                          // há mudança ainda não confirmada: volta ao estado confirmado
+      window.clearTimeout(histTimer.current)
+      histTimer.current = undefined
+      if (!sameDg(dgRef.current, lastRef.current)) target = lastRef.current
+    }
+    if (!target) target = histRef.current.pop()
+    if (!target) return
+    lastRef.current = target
+    setDg(target)
+    setSel(null)
+    setWiring(null)
+  }, [])
+  /** Atualização que não é uma edição do usuário (posição vinda do relé, sinalização atuada): vale também nos estados do histórico, sem criar passo. */
+  const setDgQuiet = useCallback((f: (d: Diagram) => Diagram) => {
+    setDg(f)
+    lastRef.current = f(lastRef.current)
+    histRef.current = histRef.current.map(f)
+  }, [])
+
   // ---- disjuntores compartilhados com o DigitalRelay (backend: app/bknet.py, roda no laço de tempo real)
   // monitores = IEDs que associam o disjuntor (no 787: W1, W2 e, com 3 enrolamentos, W3); TRIP/CLOSE = saídas digitais escolhidas no disjuntor
   const bkCfg = useMemo<SlBreakerCfg[]>(() => {
@@ -640,7 +700,7 @@ export function SystemLabApp() {
           if (k && now < k.hold) continue
           bkSrv.current.set(id, { closed: b.closed, hold: 0 })
           if (k?.closed !== b.closed) {
-            setDg((d) => ({ ...d, els: d.els.map((e) => (e.id === id && e.kind === 'breaker' && flag(e, 'closed') !== b.closed ? { ...e, p: { ...e.p, closed: b.closed } } : e)) }))
+            setDgQuiet((d) => ({ ...d, els: d.els.map((e) => (e.id === id && e.kind === 'breaker' && flag(e, 'closed') !== b.closed ? { ...e, p: { ...e.p, closed: b.closed } } : e)) }))
           }
         }
       }).catch(() => undefined)
@@ -661,8 +721,8 @@ export function SystemLabApp() {
   const fireSig = useCallback((elId: number, sg: { id: number; ied?: number; inp?: string }, value: boolean) => {
     const sid = sg.ied != null ? dgRef.current.els.find((e) => e.id === sg.ied)?.sid : undefined
     if (sid && sg.inp) api.setInput(sid, sg.inp, value).catch(() => undefined)
-    updateEl(elId, (x) => ({ ...x, sigs: (x.sigs ?? []).map((y) => (y.id === sg.id ? { ...y, on: value } : y)) }))
-  }, [updateEl])
+    setDgQuiet((d) => ({ ...d, els: d.els.map((e) => (e.id === elId ? { ...e, sigs: (e.sigs ?? []).map((y) => (y.id === sg.id ? { ...y, on: value } : y)) } : e)) }))
+  }, [setDgQuiet])
   /** Grava um campo das propriedades: com `put`, o campo converte para os parâmetros guardados (ex.: S/FP → P/Q da carga). */
   const setField = useCallback((id: number, f: Field, v: number | boolean) => {
     updateEl(id, (x) => ({ ...x, p: { ...x.p, ...(f.put ? f.put(x, v) : { [f.key]: v }) } }))
@@ -686,6 +746,16 @@ export function SystemLabApp() {
     })
     setSel(null)
   }, [sel])
+
+  /** B: abre/fecha o disjuntor sob o mouse; sem ele, os disjuntores selecionados. */
+  const toggleBreaker = useCallback(() => {
+    const els = dgRef.current.els
+    const isBk = (id: number) => els.find((e) => e.id === id)?.kind === 'breaker'
+    const ids = hover != null && isBk(hover) ? [hover] : sel?.type === 'el' ? sel.ids.filter(isBk) : []
+    if (!ids.length) return
+    const set = new Set(ids)
+    setDg((d) => ({ ...d, els: d.els.map((e) => (set.has(e.id) ? { ...e, p: { ...e.p, closed: !flag(e, 'closed') } } : e)) }))
+  }, [sel, hover])
 
   const rotateSel = useCallback(() => {
     if (sel?.type !== 'el') return
@@ -787,12 +857,16 @@ export function SystemLabApp() {
       } else if ((e.key === 'v' || e.key === 'V') && (e.ctrlKey || e.metaKey)) {
         e.preventDefault()
         pasteClip(mouseSeen.current ? mouseRef.current : undefined)
-      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'p' || e.key === 'P')) setPanMode((v) => !v)       // P: ferramenta Pan (mão)
+      } else if ((e.key === 'z' || e.key === 'Z') && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+        e.preventDefault()
+        undo()                                                                                                           // Ctrl+Z: desfazer
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'b' || e.key === 'B')) toggleBreaker()            // B: abrir/fechar disjuntor
+      else if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'p' || e.key === 'P')) setPanMode((v) => !v)       // P: ferramenta Pan (mão)
       else if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'e' || e.key === 'E')) togglePanel('tools')           // E: aba Elementos
       else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.shiftKey && (e.key === 'r' || e.key === 'R')) rotateSel()      // Shift+R: girar
       else if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'r' || e.key === 'R')) togglePanel('side')            // R: aba Propriedades e resultados
       else if (e.key === ' ') { e.preventDefault(); spaceDown.current = true }
-      else if (e.key === 'Escape') { setWiring(null); setSel(null); setPanMode(false) }
+      else if (e.key === 'Escape') { setWiring(null); setSel(null); setPanMode(false); setShowKeys(false) }
     }
     const onKeyUp = (e: KeyboardEvent) => { if (e.key === ' ') spaceDown.current = false }
     window.addEventListener('keydown', onKey)
@@ -801,7 +875,7 @@ export function SystemLabApp() {
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('keyup', onKeyUp)
     }
-  }, [removeSel, rotateSel, copySel, pasteClip])
+  }, [removeSel, rotateSel, copySel, pasteClip, undo, toggleBreaker])
 
   useEffect(() => {
     const svg = svgRef.current
@@ -1386,6 +1460,22 @@ export function SystemLabApp() {
             <button role="menuitem" disabled={!hasClip} onClick={() => { pasteClip([ctx.wx, ctx.wy]); setCtx(null) }}>📋 Colar{ctx.elId == null ? ' aqui' : ''} <small>Ctrl+V</small></button>
           </div>
         )}
+        {showKeys && (
+          <div className="sl-modal" onPointerDown={(e) => { if (e.target === e.currentTarget) setShowKeys(false) }}>
+            <div className="sl-modal-card sl-keys" role="dialog" aria-label="Atalhos de teclado">
+              <div className="row"><h3>⌨ Atalhos de teclado</h3><span className="spacer" /><button onClick={() => setShowKeys(false)}>Fechar</button></div>
+              {SHORTCUTS.map((g) => (
+                <div key={g.group}>
+                  <h4>{g.group}</h4>
+                  <table className="tbl meas"><tbody>
+                    {g.items.map(([k, d]) => <tr key={k}><td className="sl-key">{k.split(' / ').map((x) => <kbd key={x}>{x}</kbd>)}</td><td>{d}</td></tr>)}
+                  </tbody></table>
+                </div>
+              ))}
+              <p className="hint">Os atalhos de letra não funcionam enquanto você digita em um campo de texto.</p>
+            </div>
+          </div>
+        )}
         {showCfg && (
           <div className="sl-modal" onPointerDown={(e) => { if (e.target === e.currentTarget) setShowCfg(false) }}>
             <div className="sl-modal-card" role="dialog" aria-label="Configurações">
@@ -1616,7 +1706,7 @@ export function SystemLabApp() {
             </div>
           </>
         ) : (
-          <Summary dg={dg} sol={sol} onSelect={(id) => setSel({ type: 'el', ids: [id] })} hints={hints} onHints={toggleHints}
+          <Summary onKeys={() => setShowKeys(true)} dg={dg} sol={sol} onSelect={(id) => setSel({ type: 'el', ids: [id] })} hints={hints} onHints={toggleHints}
             relays={dg.els.filter((e) => e.kind === 'ied' && e.sid && sessions.some((x) => x.id === e.sid)).map((e) => ({ sid: e.sid!, name: e.name }))} />
         )}
       </aside>
@@ -1872,6 +1962,7 @@ function Results({ el, r }: { el: El; r: ElResult | undefined }) {
   return (
     <div className="sl-results">
       <h4>Resultados</h4>
+      {r.warn && <p className="hint warn">⚠ {r.warn}</p>}
       {r.note && (el.kind === 'breaker' || el.kind === 'switch') && <p className="hint warn">⚠ {r.note}. Ajuste "Circuito CC" nas propriedades.</p>}
       {r.note && (el.kind === 'transformer' || el.kind === 'transformer3') && <p className="hint warn">⚠ {r.note}</p>}
       <table className="tbl meas">
@@ -1911,7 +2002,7 @@ function Results({ el, r }: { el: El; r: ElResult | undefined }) {
   )
 }
 
-function Summary({ dg, sol, onSelect, relays, hints, onHints }: { dg: Diagram; sol: ReturnType<typeof solve>; onSelect: (id: number) => void; relays: { sid: string; name: string }[]; hints: boolean; onHints: () => void }) {
+function Summary({ dg, sol, onSelect, relays, hints, onHints, onKeys }: { onKeys: () => void; dg: Diagram; sol: ReturnType<typeof solve>; onSelect: (id: number) => void; relays: { sid: string; name: string }[]; hints: boolean; onHints: () => void }) {
   const rows = (kind: Kind) => dg.els.filter((e) => e.kind === kind)
   const t = sol.totals
   const [serMsg, setSerMsg] = useState<string | null>(null)
@@ -1924,6 +2015,8 @@ function Summary({ dg, sol, onSelect, relays, hints, onHints }: { dg: Diagram; s
   return (
     <>
       <h3>Resumo do sistema</h3>
+      <button className="sl-keys-btn" onClick={onKeys} title="Lista todos os atalhos de teclado do SystemLab"><span className="ic">⌨</span><span>Atalhos de teclado</span></button>
+      {sol.warnings.map((w) => <p key={w} className="hint warn">⚠ {w}</p>)}
       {dg.els.length === 0 ? <p className="muted">Nenhum elemento ainda.</p> : (
         <>
           <table className="tbl meas">
