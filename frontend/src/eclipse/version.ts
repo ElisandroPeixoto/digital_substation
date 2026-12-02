@@ -14,6 +14,18 @@ export interface VersionEntry { version: string; date: string; notes: string[] }
 /** Histórico de versões (mais recente primeiro), mostrado na página #/about/versoes. */
 export const VERSION_HISTORY: VersionEntry[] = [
   {
+    version: '1.2.0',
+    date: '2026-12-01',
+    notes: [
+      'PWA instalável: o Eclipse tem manifest, ícones e service worker (cache do frontend, versão nova sempre buscada na rede e tela "servidor parado" que volta sozinha quando o servidor responde); a simulação continua no servidor local.',
+      'Launcher renovado: janela maior com o logo, a lista dos aplicativos com ícones e os botões Executar (sobe o servidor e abre o Eclipse como aplicativo/PWA numa janela própria), Sobre (versão, data e build) e Encerrar.',
+      'SystemLab: aviso de bases de tensão conflitantes (laço de transformadores com relações incompatíveis, ex.: um 69/13,8 kV ligado numa barra de 34,5 kV em paralelo com um 34,5/13,8 kV), no Resumo do sistema e nos elementos envolvidos; antes um lado do disjuntor mostrava kV e A numa base errada sem nenhum aviso.',
+      'SystemLab: atalhos Ctrl+Z (desfaz as alterações do diagrama, até 100 passos) e B (abre/fecha o disjuntor sob o mouse ou selecionado); botão Atalhos de teclado no Resumo do sistema lista todos os atalhos.',
+      'Header do Eclipse: botão Exportar simulação, que baixa um único JSON com os relés do DigitalRelay, o diagrama do SystemLab, o projeto IEC61850, os links Mirrored Bits, o estado do SCADA e todas as interconexões entre eles.',
+      'Header do Eclipse: botão Importar simulação, que recria a simulação inteira a partir do JSON de Exportar simulação (relés, SystemLab, IEC61850 com as edições, Mirrored Bits e SCADA) refazendo as interconexões com os novos ids dos relés; substitui a simulação atual, com confirmação.',
+    ],
+  },
+  {
     version: '1.1.1',
     date: '2026-12-01',
     notes: [
@@ -25,12 +37,6 @@ export const VERSION_HISTORY: VersionEntry[] = [
       'SystemLab: no SEL-787, transformador de 2 ou 3 enrolamentos e disjuntores W1, W2 e W3 associáveis.',
       'DigitalRelay: disjuntor associado no SystemLab é comandado só por ele; o cartão Disjuntor (campo) mostra as associações (TRIP, CLOSE, estado) e trava as variáveis de abertura/fechamento e a entrada de estado.',
       'Executável: o index.html passa a sair sem cache e o run.ps1 recompila o frontend quando o dist está desatualizado (a versão mostrada não fica mais presa na anterior).',
-      'PWA instalável: o Eclipse tem manifest, ícones e service worker (cache do frontend, versão nova sempre buscada na rede e tela "servidor parado" que volta sozinha quando o servidor responde); a simulação continua no servidor local.',
-      'Launcher renovado: janela maior com o logo, a lista dos aplicativos com ícones e os botões Executar (sobe o servidor e abre o Eclipse como aplicativo/PWA numa janela própria), Sobre (versão, data e build) e Encerrar.',
-      'SystemLab: aviso de bases de tensão conflitantes (laço de transformadores com relações incompatíveis, ex.: um 69/13,8 kV ligado numa barra de 34,5 kV em paralelo com um 34,5/13,8 kV), no Resumo do sistema e nos elementos envolvidos; antes um lado do disjuntor mostrava kV e A numa base errada sem nenhum aviso.',
-      'SystemLab: atalhos Ctrl+Z (desfaz as alterações do diagrama, até 100 passos) e B (abre/fecha o disjuntor sob o mouse ou selecionado); botão Atalhos de teclado no Resumo do sistema lista todos os atalhos.',
-      'Header do Eclipse: botão Exportar simulação, que baixa um único JSON com os relés do DigitalRelay, o diagrama do SystemLab, o projeto IEC61850, os links Mirrored Bits, o estado do SCADA e todas as interconexões entre eles.',
-      'Header do Eclipse: botão Importar simulação, que recria a simulação inteira a partir do JSON de Exportar simulação (relés, SystemLab, IEC61850 com as edições, Mirrored Bits e SCADA) refazendo as interconexões com os novos ids dos relés; substitui a simulação atual, com confirmação.',
     ],
   },
   {

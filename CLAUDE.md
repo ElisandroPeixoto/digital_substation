@@ -134,7 +134,7 @@ demanda, `79SKP/79SEQ/79DLS/79CLSD`, menu completo do display, pilha DNP3 em red
 
 ## Convenções e cuidados
 
-- **Versão** (semântica, atual 1.1.1): `frontend/package.json` (injetada pelo Vite em `eclipse/version.ts`, mostrada no Sobre com
+- **Versão** (semântica, atual 1.2.0): `frontend/package.json` (injetada pelo Vite em `eclipse/version.ts`, mostrada no Sobre com
   data/commit da compilação; o histórico fica numa página separada, `#/about/versoes`), `backend/app/version.py`, `CHANGELOG.md` e
   `docs/historico-versoes.md`; ao lançar versão, atualize os quatro e `VERSION_HISTORY` (`test_version.py` confere).
 
