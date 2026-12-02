@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { APPS } from './apps'
 import { useTheme } from './theme'
 import { exportSimulation } from './exportAll'
+import { MAX_IMPORT_BYTES, describeSimulation, importSimulation, parseSimulation } from './importAll'
+import { api } from '../api'
 import { APP_VERSION, BUILD_DATE, GIT_COMMIT, VERSION_HISTORY } from './version'
 
 export type Route = 'home' | 'about' | 'versions' | 'digitalrelay' | 'phaseengine' | 'systemlab' | 'overcurrent' | 'iec61850' | 'mbitconfig' | 'scada'
@@ -41,25 +43,47 @@ function AppSwitcher({ route }: { route: Route }) {
   )
 }
 
-/** Exporta a simulação inteira (relés, SystemLab, IEC61850, Mirrored Bits, SCADA e interconexões) num único JSON. */
+/** Exporta/importa a simulação inteira (relés, SystemLab, IEC61850, Mirrored Bits, SCADA e interconexões) num único JSON. */
 function ExportAll() {
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<'export' | 'import' | null>(null)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
     if (!msg) return
-    const t = window.setTimeout(() => setMsg(null), msg.ok ? 6000 : 9000)
+    const t = window.setTimeout(() => setMsg(null), msg.ok ? 6000 : 12000)
     return () => window.clearTimeout(t)
   }, [msg])
-  const run = async () => {
-    setBusy(true)
+  const doExport = async () => {
+    setBusy('export')
     try { setMsg({ ok: true, text: `Exportado: ${await exportSimulation()}.` }) } catch (e) { setMsg({ ok: false, text: 'Falha ao exportar: ' + (e instanceof Error ? e.message : String(e)) }) }
-    setBusy(false)
+    setBusy(null)
+  }
+  const doImport = async (file: File) => {
+    try {
+      if (file.size > MAX_IMPORT_BYTES) throw new Error('Arquivo maior que 300 MB.')
+      const sim = parseSimulation(await file.text())
+      const now = await api.sessions().then((s) => s.length).catch(() => 0)
+      const ask = [`Importar "${file.name}"?`, '', `O arquivo traz: ${describeSimulation(sim)}.`, '',
+        `Isto SUBSTITUI a simulação atual (${now} relé(s) em execução, links Mirrored Bits, projeto IEC61850, diagrama do SystemLab e estado do SCADA).`].join('\n')
+      if (!window.confirm(ask)) return
+      setBusy('import')
+      const warns = await importSimulation(sim)
+      if (warns.length) window.alert([`Simulação importada com ${warns.length} aviso(s):`, ...warns.map((w) => '- ' + w)].join('\n'))
+      window.location.reload()                                  // os apps releem o diagrama, o SCADA e as sessões
+    } catch (e) {
+      setMsg({ ok: false, text: 'Falha ao importar: ' + (e instanceof Error ? e.message : String(e)) })
+      setBusy(null)
+    }
   }
   return (
     <div className="ecl-export">
-      <button onClick={run} disabled={busy} title="Baixa um único JSON com toda a simulação: relés do DigitalRelay, diagrama do SystemLab, IEC61850, Mirrored Bits, SCADA e todas as interconexões entre eles">
-        {busy ? 'Exportando…' : '⬇ Exportar simulação'}
+      <button onClick={() => fileRef.current?.click()} disabled={busy !== null} title="Importa um JSON gerado por Exportar simulação: recria relés, SystemLab, IEC61850, Mirrored Bits, SCADA e as interconexões (substitui a simulação atual)">
+        {busy === 'import' ? 'Importando…' : '⬆ Importar simulação'}
       </button>
+      <button onClick={doExport} disabled={busy !== null} title="Baixa um único JSON com toda a simulação: relés do DigitalRelay, diagrama do SystemLab, IEC61850, Mirrored Bits, SCADA e todas as interconexões entre eles">
+        {busy === 'export' ? 'Exportando…' : '⬇ Exportar simulação'}
+      </button>
+      <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void doImport(f) }} />
       {msg && <div className={`ecl-export-msg ${msg.ok ? '' : 'err'}`} role="status">{msg.text}</div>}
     </div>
   )

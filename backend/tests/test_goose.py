@@ -318,3 +318,32 @@ def test_dbpos_extref_two_points_merge():
     p.add(parse_scl(scl, "e.scd"), "e.scd")
     e = p.ieds["SUB"].subs[0].entries[0]
     assert (e.vb, e.vb_hi, e.index) == ("VB020", "VB021", 2)     # posição 2 no dataset do publicador
+
+
+def test_dump_restore_do_projeto_com_edicoes():
+    """Exportação geral: o estado do projeto (com as edições e os originais) volta idêntico e o "restaurar original" continua valendo."""
+    import json
+
+    a = SclProject()
+    a.add(parse_scl(SCL, "t.scd"), "t.scd")
+    a.edit_gcb("PUB", "GCB1", {"appid": "0042", "enabled": False})
+    a.edit_sub("SUB", "PUB", "GCB1", {"status_vb": "VB010"}, {"1": "VB002"})
+    a.vlan_aware = False
+    state = json.loads(json.dumps(a.dump()))                      # passa pelo JSON como na exportação
+    b = SclProject()
+    b.restore(state)
+    assert b.files == ["t.scd"] and b.vlan_aware is False
+    assert json.dumps(b.to_dict(), sort_keys=True) == json.dumps(a.to_dict(), sort_keys=True)
+    g = b.ieds["PUB"].gcb("GCB1")
+    assert g.appid == "0042" and g.enabled is False
+    b.reset()                                                     # os originais também foram restaurados
+    assert b.ieds["PUB"].gcb("GCB1").appid == "0001" and b.ieds["SUB"].subs[0].status_vb == "VB009"
+
+
+def test_restore_rejeita_estado_invalido_sem_alterar_o_projeto():
+    p = SclProject()
+    p.add(parse_scl(SCL, "t.scd"), "t.scd")
+    for bad in ({"ieds": "x"}, {"ieds": [{"name": ["lista"]}]}, {"ieds": [{"name": "A", "gcbs": [{"name": "G", "mac": {"a": 1}}]}]}, []):
+        with pytest.raises(ValueError):
+            p.restore(bad)
+    assert set(p.ieds) == {"PUB", "SUB"}                          # nada mudou

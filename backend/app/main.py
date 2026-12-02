@@ -770,6 +770,29 @@ async def iec_project() -> dict:
     return manager.net.project.to_dict()
 
 
+@app.get("/api/iec61850/state")
+async def iec_state() -> dict:
+    """Estado completo do projeto (IEDs com as edições e originais), para a exportação geral da simulação."""
+    return manager.net.project.dump()
+
+
+@app.post("/api/iec61850/state")
+async def iec_restore(body: dict) -> dict:
+    """Restaura o projeto IEC 61850 a partir de ``GET /iec61850/state`` (importação geral da simulação). Associações a relés são refeitas à parte."""
+    net = manager.net
+    try:
+        net.project.restore(body)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(400, f"Projeto IEC 61850 inválido: {exc}") from exc
+    for sid in [s for s, name in net.bindings.items() if name not in net.project.ieds]:
+        net.unbind(sid)
+        if sid in manager.sessions:
+            manager.sessions[sid].engine.ext_bits = {}
+    net.cut = {n for n in net.cut if n in net.project.ieds}
+    net.reset()
+    return net.project.to_dict()
+
+
 @app.delete("/api/iec61850")
 async def iec_clear() -> dict:
     net = manager.net

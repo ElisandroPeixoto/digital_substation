@@ -96,6 +96,7 @@ Disjuntores do diagrama compartilhados entre relés (`backend/app/bknet.py`, ava
 |---|---|---|
 | PUT | `/systemlab/breakers` | `{breakers: [{key, name?, closed, monitors: [{sid, winding}], trip: [{sid, var}], close: [{sid, var}], status: [{sid, var}]}]}` (`status` = sinalização Estado do Disjuntor: entradas que recebem a posição) – substitui a configuração (disjuntores existentes mantêm a posição; `closed` só vale para os novos). Retorna o estado. |
 | GET | `/systemlab/breakers` | `[{key, closed, state, operations, trip, close}]` – posição e se há TRIP/CLOSE ativo. |
+| GET / POST | `/iec61850/state` | estado completo do projeto IEC 61850 (IEDs editados + originais): exportação e importação geral da simulação |
 | POST | `/systemlab/breakers/{key}/position` | `{closed}` – manobra pelo diagrama, repassada aos monitores. |
 
 No `/sessions/<sid>/panel`, `breaker.systemlab` lista os disjuntores do SystemLab que o relé monitora: `[{key, name, winding, closed, state, trip: [{sid, device, var, own, valid, on}], close: [...], status: [...], trip_on, close_on}]`. Esses disjuntores não são movidos pelas bobinas do próprio relé.

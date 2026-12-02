@@ -114,8 +114,8 @@ export async function buildSimulationExport() {
 
   const diagram = readLocal('systemlab.diagram') as Diagram | null
   const slSettings = readLocal('systemlab.settings') as Record<string, unknown> | null
-  const [iecProject, iec, mb] = await Promise.all([
-    api.iecProject().catch(() => null), api.iecStatus().catch(() => null), api.mbStatus().catch(() => null),
+  const [iecProject, iec, mb, iecState] = await Promise.all([
+    api.iecProject().catch(() => null), api.iecStatus().catch(() => null), api.mbStatus().catch(() => null), api.iecState().catch(() => null),
   ])
   const scada = readLocal('scada.state') as { sids?: string[] } | null
   const scadaSids = (scada?.sids ?? []).filter((sid) => sessions.some((s) => s.id === sid))
@@ -128,7 +128,8 @@ export async function buildSimulationExport() {
     digitalrelay: { relays },                                  // um item por relé, no formato da exportação individual (+ sid)
     systemlab: diagram && (diagram.els?.length ?? 0) > 0 ? { format: 'eclipse-systemlab', version: 1, settings: slSettings, diagram } : null,
     iec61850: iecProject && iec ? {
-      project: iecProject,                                     // IEDs do SCL com as edições feitas
+      project: iecProject,                                     // visão: IEDs do SCL com as edições feitas e os assinantes de cada GOOSE
+      state: iecState,                                         // estado completo (IEDs editados + originais do arquivo): é o que a importação restaura
       network: { latency_ms: iec.latency_ms, loss_pct: iec.loss_pct, status_on_loss: iec.status_on_loss, vlan_aware: iec.vlan_aware, cut: iec.ieds.filter((i) => i.cut).map((i) => i.name) },
     } : null,
     mirrored_bits: mb ? { links: mb.links.map((l) => ({ id: l.id, a: l.a, b: l.b, cut: l.cut, loss_pct: l.loss_pct })) } : null,

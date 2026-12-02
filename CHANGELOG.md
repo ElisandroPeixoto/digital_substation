@@ -19,6 +19,7 @@ fica em `frontend/src/eclipse/version.ts` e é repetido em `docs/historico-verso
 - SystemLab: aviso de bases de tensão conflitantes (laço de transformadores com relações incompatíveis, ex.: um 69/13,8 kV ligado numa barra de 34,5 kV em paralelo com um 34,5/13,8 kV), no Resumo do sistema e nos elementos envolvidos; antes um lado do disjuntor mostrava kV e A numa base errada sem nenhum aviso.
 - SystemLab: atalhos Ctrl+Z (desfaz as alterações do diagrama, até 100 passos) e B (abre/fecha o disjuntor sob o mouse ou selecionado); botão Atalhos de teclado no Resumo do sistema lista todos os atalhos.
 - Header do Eclipse: botão Exportar simulação, que baixa um único JSON com os relés do DigitalRelay, o diagrama do SystemLab, o projeto IEC61850, os links Mirrored Bits, o estado do SCADA e todas as interconexões entre eles.
+- Header do Eclipse: botão Importar simulação, que recria a simulação inteira a partir do JSON de Exportar simulação (relés, SystemLab, IEC61850 com as edições, Mirrored Bits e SCADA) refazendo as interconexões com os novos ids dos relés; substitui a simulação atual, com confirmação.
 
 ## 1.1.0 – 2026-11-27
 

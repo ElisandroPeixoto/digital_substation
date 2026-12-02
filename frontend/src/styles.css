@@ -786,7 +786,7 @@ th.sortable:hover { color: var(--accent); }
 .sl-key kbd { font: 600 12px 'Consolas', monospace; background: var(--soft); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 1px 6px; margin-right: 4px; }
 
 /* Header: exportar a simulação inteira */
-.ecl-export { position: relative; margin-left: auto; }
+.ecl-export { position: relative; margin-left: auto; display: flex; gap: 8px; }
 .ecl-export + .theme-toggle { margin-left: 0; }
 .ecl-export > button { white-space: nowrap; }
 .ecl-export-msg { position: absolute; right: 0; top: calc(100% + 8px); z-index: 30; width: max-content; max-width: 360px; padding: 8px 12px; border-radius: 8px; background: var(--panel); border: 1px solid var(--ok); color: var(--ink); font-size: 13px; box-shadow: 0 6px 20px rgba(0, 0, 0, .4); }

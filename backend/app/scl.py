@@ -11,7 +11,7 @@ from __future__ import annotations
 import copy
 import re
 import xml.etree.ElementTree as ET
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 
 NS = {"s": "http://www.iec.ch/61850/2003/SCL", "e": "http://www.selinc.com/2006/61850"}
 _MAX_SIZE = 50 * 1024 * 1024
@@ -365,6 +365,53 @@ def _coerce(field_name: str, value):
     return v.upper() if field_name in ("status_vb", "mac") else v
 
 
+MAX_RESTORE_IEDS = 500
+MAX_RESTORE_ITEMS = 5000
+
+
+def _prim(typ: str, v):
+    """Converte um valor do JSON para o tipo simples do campo (str/int/float/bool); outro tipo = erro."""
+    if typ == "str":
+        if not isinstance(v, (str, int, float)):
+            raise ValueError("texto inválido")
+        return str(v)[:4000]
+    if typ == "bool":
+        return bool(v)
+    if typ in ("int", "float"):
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise ValueError("número inválido")
+        return int(v) if typ == "int" else float(v)
+    raise ValueError(f"tipo não suportado: {typ}")
+
+
+def _build(cls, d, nested: dict | None = None):
+    """Reconstrói um dataclass a partir de um dict (campos desconhecidos são ignorados); `nested` = {campo: função} para os aninhados."""
+    if not isinstance(d, dict):
+        raise ValueError(f"{cls.__name__}: objeto esperado")
+    nested = nested or {}
+    kw = {}
+    for f in fields(cls):
+        if f.name not in d:
+            continue
+        kw[f.name] = nested[f.name](d[f.name]) if f.name in nested else _prim(str(f.type), d[f.name])
+    return cls(**kw)
+
+
+def _list(items, fn):
+    if not isinstance(items, list) or len(items) > MAX_RESTORE_ITEMS:
+        raise ValueError("lista inválida ou grande demais")
+    return [fn(x) for x in items]
+
+
+def ied_from_dict(d) -> Ied:
+    """IED a partir do dict de ``asdict(Ied)`` (usado ao restaurar uma simulação exportada)."""
+    fcda = lambda x: _build(Fcda, x)
+    entry = lambda x: _build(SubEntry, x, {"fcda": lambda f: None if f is None else fcda(f)})
+    gcb = lambda x: _build(Gcb, x, {"entries": lambda e: _list(e, fcda)})
+    sub = lambda x: _build(Subscription, x, {"entries": lambda e: _list(e, entry)})
+    return _build(Ied, d, {"gcbs": lambda g: _list(g, gcb), "subs": lambda s: _list(s, sub)})
+
+
 class SclProject:
     """Conjunto de IEDs carregados de um ou mais arquivos SCL."""
 
@@ -394,6 +441,28 @@ class SclProject:
         self.ieds.clear()
         self._orig.clear()
         self.files.clear()
+
+    # --------------------------------------------------------------- exportar / restaurar o estado completo
+    def dump(self) -> dict:
+        """Estado completo (IEDs com as edições e os originais do arquivo) para a exportação geral da simulação."""
+        return {"files": list(self.files), "vlan_aware": self.vlan_aware,
+                "ieds": [asdict(i) for i in self.ieds.values()], "original": [asdict(i) for i in self._orig.values()]}
+
+    def restore(self, state: dict) -> None:
+        """Substitui o projeto pelo estado de :meth:`dump`. Valida tudo antes de trocar (erro = ValueError e nada muda)."""
+        if not isinstance(state, dict):
+            raise ValueError("estado inválido")
+        raw, org = state.get("ieds"), state.get("original")
+        if not isinstance(raw, list) or len(raw) > MAX_RESTORE_IEDS or (org is not None and (not isinstance(org, list) or len(org) > MAX_RESTORE_IEDS)):
+            raise ValueError("lista de IEDs inválida")
+        ieds = [ied_from_dict(x) for x in raw]
+        orig = [ied_from_dict(x) for x in (org if org is not None else raw)]
+        files = [str(f)[:300] for f in state.get("files", []) if isinstance(f, (str, int, float))][:200]
+        self.ieds = {i.name: i for i in ieds}
+        self._orig = {i.name: i for i in orig}
+        self.files = files
+        self.vlan_aware = bool(state.get("vlan_aware", True))
+        self._resolve()
 
     # --------------------------------------------------------------- edição (simulação)
     def edit_gcb(self, ied: str, cb: str, fields: dict) -> None:
