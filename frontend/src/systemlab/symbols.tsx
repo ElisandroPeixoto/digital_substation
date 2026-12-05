@@ -1,4 +1,4 @@
-import { TEXT_COLOR_VAR, busCells, flag, isBar, num, tpTag, type El, type Kind, hitRect } from './model'
+import { TEXT_COLOR_VAR, bkPhases, busCells, flag, isBar, isPoleBk, num, tpTag, type El, type Kind, hitRect } from './model'
 
 interface Props {
   kind: Kind
@@ -6,6 +6,8 @@ interface Props {
   /** Estado (disjuntor/seccionadora fechados) e, para o barramento, o comprimento em células. */
   closed?: boolean
   cells?: number
+  /** Disjuntor com abertura monofásica: posição dos polos A, B, C (mostradas sob o símbolo). */
+  phases?: [boolean, boolean, boolean]
   /** Disjuntor/seccionadora de circuito CC: mostra a marca "CC". */
   dc?: boolean
   /** TP: rótulo "3φ" / "1φ A". */
@@ -15,7 +17,7 @@ interface Props {
 }
 
 /** Símbolo unifilar na orientação original, centrado em (0,0); terminais em ±40 (ou conforme o tipo). */
-export function SymbolShape({ kind, color, closed = true, cells = 8, dc = false, tag, pol = 0 }: Props) {
+export function SymbolShape({ kind, color, closed = true, cells = 8, dc = false, tag, pol = 0, phases }: Props) {
   const s = { stroke: color, fill: 'none', strokeWidth: 2, strokeLinecap: 'round' as const }
   switch (kind) {
     case 'source':
@@ -32,6 +34,13 @@ export function SymbolShape({ kind, color, closed = true, cells = 8, dc = false,
           <line x1={-40} y1={0} x2={-18} y2={0} />
           <line x1={18} y1={0} x2={40} y2={0} />
           <rect x={-18} y={-18} width={36} height={36} fill={closed ? color : 'var(--panel)'} />
+          {phases && !closed && phases.some(Boolean) && <path d="M -18 -18 L 18 -18 L 18 18 Z" fill={color} stroke="none" opacity={0.55} />}
+          {phases && ['A', 'B', 'C'].map((l, i) => (                      // polos: preenchido = fechado, vazado = aberto
+            <g key={l} transform={`translate(${(i - 1) * 13} 30)`} stroke="none">
+              <rect x={-5} y={-5} width={10} height={10} rx={2} fill={phases[i] ? color : 'none'} stroke={color} strokeWidth={1.5} />
+              <text x={0} y={16} textAnchor="middle" fontSize={9} fontWeight={700} fill={color}>{l}</text>
+            </g>
+          ))}
           {dc && <text x={0} y={-23} textAnchor="middle" fontSize={10} fontWeight={700} fill={color} stroke="none">CC</text>}
         </g>
       )
@@ -205,5 +214,5 @@ function TextShape({ el }: { el: El }) {
 
 export function ElementSymbol({ el, color }: { el: El; color: string }) {
   if (el.kind === 'text') return <TextShape el={el} />
-  return <SymbolShape kind={el.kind} color={color} closed={flag(el, 'closed')} dc={flag(el, 'dc')} cells={isBar(el.kind) ? busCells(el) : undefined} tag={el.kind === 'tp' ? tpTag(el) : undefined} pol={el.kind === 'tc' ? num(el, 'pol') : undefined} />
+  return <SymbolShape kind={el.kind} color={color} closed={flag(el, 'closed')} phases={isPoleBk(el) ? bkPhases(el) : undefined} dc={flag(el, 'dc')} cells={isBar(el.kind) ? busCells(el) : undefined} tag={el.kind === 'tp' ? tpTag(el) : undefined} pol={el.kind === 'tc' ? num(el, 'pol') : undefined} />
 }

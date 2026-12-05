@@ -152,7 +152,7 @@ export interface IoData {
 /** Disjuntor do SystemLab que o relé monitora (painel do DigitalRelay): comandado só pelas saídas escolhidas no diagrama. */
 export interface SlLinkRef { sid: string; device: string; var: string; own: boolean; valid: boolean; on: boolean }
 export interface SlLink { key: string; name: string; winding: number; closed: boolean; state: string; trip: SlLinkRef[]; close: SlLinkRef[]; status?: SlLinkRef[]; trip_on: boolean; close_on: boolean }
-export interface WindingBreaker { n: number; state: string; closed: boolean; operations: number; trip_vars: string[]; close_vars: string[]; status_var: string }
+export interface WindingBreaker { n: number; state: string; closed: boolean; phases?: boolean[]; pole?: boolean; operations: number; trip_vars: string[]; close_vars: string[]; status_var: string }
 
 export interface PanelData {
   model?: string
@@ -162,7 +162,7 @@ export interface PanelData {
   running: boolean
   speed: number
   panel: PanelSnapshot
-  breaker: { state: string; closed: boolean; operations: number; trip_vars?: string[]; close_vars?: string[]; status_var?: string;
+  breaker: { state: string; closed: boolean; phases?: boolean[]; pole?: boolean; operations: number; trip_vars?: string[]; close_vars?: string[]; status_var?: string;
     auto_trip?: string[]; auto_close?: string[]; auto_status?: string; windings?: WindingBreaker[] | null; systemlab?: SlLink[] }
   status: { group: number; trip: number; close: number; cf: number; recloser: string; shot: number; unresolved: number }
   sim: SimConfig
@@ -405,9 +405,11 @@ export interface SlBreakerCfg {
   name?: string
   key: string
   closed: boolean
+  pole?: boolean                      // abertura monofásica
+  phases?: boolean[]                  // posição dos polos A, B, C
   monitors: { sid: string; winding: number }[]
   trip: { sid: string; var: string }[]
   close: { sid: string; var: string }[]
   status?: { sid: string; var: string }[]
 }
-export interface SlBreakerStatus { key: string; closed: boolean; state: string; operations: number; trip: boolean; close: boolean }
+export interface SlBreakerStatus { key: string; closed: boolean; phases?: boolean[]; pole?: boolean; state: string; operations: number; trip: boolean; close: boolean }

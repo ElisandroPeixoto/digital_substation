@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
+import { api } from '../api'
+import type { SessionBrief } from '../types'
 import { Chart } from './Chart'
 import { CURVES } from './curves'
 import { COLORS, KIND_INFO, buildCurves, newRelay, type Curve, type Elem50, type Elem51, type Kind, type Relay } from './model'
@@ -124,6 +126,42 @@ export function OvercurrentApp() {
     const colors = Object.fromEntries(Object.entries(s.colors).filter(([k]) => !k.startsWith(`${id}:`)))   // a cor do relé vale para todas as curvas dele
     return { ...s, colors, relays: s.relays.map((r) => (r.id === id ? { ...r, color } : r)) }
   })
+  // ---- importar relés do DigitalRelay (ajustes 50/51 do grupo ativo; importar de novo atualiza os já importados)
+  const [imp, setImp] = useState<{ list: SessionBrief[]; sel: string[]; busy: boolean; msg: string[]; err: string } | null>(null)
+  const openImport = () => {
+    setImp({ list: [], sel: [], busy: true, msg: [], err: '' })
+    api.sessions().then((list) => setImp((i) => (i ? { ...i, list: list.filter((x) => x.model !== '2440'), busy: false } : i)))
+      .catch((e) => setImp((i) => (i ? { ...i, busy: false, err: `Não foi possível ler os relés do DigitalRelay (${e.message ?? e}).` } : i)))
+  }
+  const runImport = async () => {
+    if (!imp || !imp.sel.length) return
+    setImp({ ...imp, busy: true, msg: [], err: '' })
+    const got: Partial<Relay>[] = []
+    const notes: string[] = []
+    try {
+      for (const sid of imp.sel) {
+        const d = await api.ocRelays(sid)
+        got.push(...d.relays)
+        notes.push(...d.notes)
+      }
+    } catch (e) {
+      setImp((i) => (i ? { ...i, busy: false, err: `Falha ao importar: ${(e as Error).message ?? e}` } : i))
+      return
+    }
+    let added = 0
+    let updated = 0
+    setSt((s) => {
+      let next = s.nextId
+      const relays = [...s.relays]
+      for (const r of got) {
+        const k = relays.findIndex((x) => x.src && x.src === r.src)
+        if (k >= 0) { relays[k] = { ...relays[k], ...r, id: relays[k].id, color: relays[k].color } as Relay; updated++ }
+        else { relays.push({ ...newRelay(next, String(r.name ?? `Relé ${next}`)), ...r, id: next } as Relay); next++; added++ }
+      }
+      return { ...s, relays, nextId: next }
+    })
+    setImp((i) => (i ? { ...i, busy: false, sel: [], msg: [`${added} relé(s) importado(s)${updated ? `, ${updated} atualizado(s)` : ''}.`, ...notes] } : i))
+  }
   const addRelay = () => setSt((s) => ({ ...s, relays: [...s.relays, newRelay(s.nextId, `Relé ${s.relays.length + 1}`)], nextId: s.nextId + 1 }))
   const removeRelay = (id: number) => setSt((s) => ({ ...s, relays: s.relays.filter((r) => r.id !== id), hidden: s.hidden.filter((h) => !h.startsWith(`${id}:`)) }))
 
@@ -190,8 +228,33 @@ export function OvercurrentApp() {
         <div className="row">
           <h3>Ajustes</h3>
           <span className="spacer" />
+          <button onClick={() => (imp ? setImp(null) : openImport())} title="Importa os relés do DigitalRelay com os ajustes 50/51 do grupo ativo">⇩ DigitalRelay</button>
           <button onClick={addRelay}>+ Relé</button>
         </div>
+        {imp && (
+          <div className="oc-import">
+            <b>Importar do DigitalRelay</b>
+            {imp.busy && !imp.list.length && <p className="hint">Lendo os relés…</p>}
+            {!imp.busy && !imp.err && imp.list.length === 0 && <p className="hint">Nenhum relé aberto no DigitalRelay. Abra um .rdb e crie o relé; ele aparece aqui.</p>}
+            {imp.err && <p className="hint warn">⚠ {imp.err}</p>}
+            {imp.list.map((x) => (
+              <label key={x.id} className="check">
+                <input type="checkbox" checked={imp.sel.includes(x.id)}
+                  onChange={(e) => setImp({ ...imp, sel: e.target.checked ? [...imp.sel, x.id] : imp.sel.filter((y) => y !== x.id) })} />
+                {x.device || x.relay_id} <span className="muted">SEL-{x.model}</span>
+              </label>
+            ))}
+            {imp.list.length > 0 && (
+              <div className="oc-row">
+                <button className="primary" disabled={imp.busy || !imp.sel.length} onClick={runImport}>Importar {imp.sel.length ? `(${imp.sel.length})` : ''}</button>
+                <button className="link" onClick={() => setImp({ ...imp, sel: imp.sel.length === imp.list.length ? [] : imp.list.map((x) => x.id) })}>
+                  {imp.sel.length === imp.list.length ? 'limpar seleção' : 'selecionar todos'}</button>
+              </div>
+            )}
+            {imp.msg.map((m, i) => <p key={i} className={`hint ${i ? 'warn' : ''}`}>{i ? '⚠ ' : ''}{m}</p>)}
+            <p className="hint">Importa o 51 e o 50 de fase e de neutro do grupo ativo (primeiro nível habilitado de cada), com TC, curva, dial e atrasos. No SEL-787 vira um relé por enrolamento. Importar de novo atualiza os relés já importados; as cores são mantidas.</p>
+          </div>
+        )}
 
         {st.relays.map((r, idx) => (
           <details key={r.id} className="oc-relay" open={idx === 0}>

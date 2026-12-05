@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .fieldsim import A_OP, A_OP2, FAULT_TYPES, PRESETS
+from .ocexport import overcurrent_relays
 from .rdb import RdbArchive, parse_rdb
 from .scl import parse_scl
 from .version import __version__
@@ -111,8 +112,10 @@ class FaultBody(BaseModel):
 
 
 class BreakerBody(BaseModel):
-    closed: bool
+    closed: bool | None = None          # abre/fecha os três polos
     winding: int | None = None          # SEL-787: disjuntor do enrolamento n (1 a 4); omitido = enrolamento 1
+    phases: list[bool] | None = None    # abertura monofásica: posição de cada polo (A, B, C); tem prioridade sobre `closed`
+    pole: bool | None = None            # liga/desliga o modo monofásico (a interface mostra as fases)
 
 
 class PresetBody(BaseModel):
@@ -234,6 +237,7 @@ async def list_sessions() -> list:
              "running": s.running, "ied": manager.net.bindings.get(s.id),
              # sem disjuntor simulado (2440, ou "Simular disjuntor" desligado) o SystemLab não sincroniza a posição
              "breaker_closed": None if s.engine.model == "2440" or not s.engine.field.cfg.breaker_auto else bool(s.engine.field.breaker.closed),
+             "breaker_phases": None if s.engine.model == "2440" or not s.engine.field.cfg.breaker_auto else list(s.engine.field.breaker.phases),
              # nomes das entradas e saídas digitais (sinalizações e TRIP/CLOSE dos equipamentos do SystemLab)
              "inputs": list(getattr(s.engine, "inputs", {}) or {}), "outputs": [o["name"] for o in _outputs_of(s.engine)]}
             for s in manager.sessions.values()]
@@ -252,6 +256,8 @@ class SlBreakersBody(BaseModel):
 
 class SlPositionBody(BaseModel):
     closed: bool
+    phases: list[bool] | None = None    # posição por polo (disjuntor monofásico)
+    pole: bool | None = None
 
 
 @app.put("/api/systemlab/breakers")
@@ -269,7 +275,7 @@ async def sl_breakers_status() -> list:
 @app.post("/api/systemlab/breakers/{key}/position")
 async def sl_breaker_position(key: str, body: SlPositionBody) -> dict:
     """Manobra do disjuntor pelo diagrama: repassada a todos os relés que o monitoram."""
-    if not manager.bk.set_position(key, body.closed):
+    if not manager.bk.set_position(key, body.closed, body.phases, body.pole):
         raise HTTPException(404, "Disjuntor não configurado")
     return {"closed": body.closed}
 
@@ -305,7 +311,8 @@ async def export_session(sid: str) -> dict:
         "simulation": {
             "time": round(eng.t, 3), "running": s.running, "speed": s.speed, "group": eng.group,
             "injection": eng.field.cfg.to_dict(),
-            "breaker": {"closed": eng.field.breaker.closed, "operations": eng.field.breaker.open_count},
+            "breaker": {"closed": eng.field.breaker.closed, "phases": list(eng.field.breaker.phases), "pole": eng.field.breaker.pole,
+                        "operations": eng.field.breaker.open_count},
             "inputs": {i.name: bool(i.raw) for i in eng.inputs.values()},
             "forced": dict(eng.forced), "held_bits": dict(eng.fixed),
             "iec61850_ied": manager.net.bindings.get(sid),
@@ -360,8 +367,12 @@ async def import_session(body: dict) -> dict:
         except (TypeError, ValueError) as exc:
             warnings.append(f"injeção parcialmente ignorada ({exc})")
     bk = sim.get("breaker")
-    if isinstance(bk, dict) and isinstance(bk.get("closed"), bool) and eng.model != "2440":
-        eng.local_breaker(bk["closed"])
+    if isinstance(bk, dict) and eng.model != "2440":
+        ph = bk.get("phases")
+        if isinstance(ph, list) and len(ph) == 3 and all(isinstance(x, bool) for x in ph):
+            eng.local_breaker_phases(ph, bk.get("pole") if isinstance(bk.get("pole"), bool) else None)
+        elif isinstance(bk.get("closed"), bool):
+            eng.local_breaker(bk["closed"])
     for name, raw in (sim.get("inputs") or {}).items() if isinstance(sim.get("inputs"), dict) else []:
         if isinstance(raw, bool) and name in eng.inputs and name != eng.bk_input:
             eng.inputs[name].raw = raw
@@ -487,7 +498,7 @@ async def get_panel(sid: str) -> dict:
         "bits": eng.snapshot_bits(),
         "time": round(eng.t, 3), "running": s.running, "speed": s.speed,
         "panel": eng.panel.snapshot(),
-        "breaker": {"state": bk.state(), "closed": bk.closed, "operations": bk.open_count,
+        "breaker": {"state": bk.state(), "closed": bk.closed, "phases": list(bk.phases), "pole": bk.pole, "operations": bk.open_count,
                     # variáveis em uso e as deduzidas dos ajustes (mostradas como padrão no cartão Disjuntor (campo))
                     "trip_vars": eng.trip_outs, "close_vars": eng.close_outs, "status_var": eng.bk_input,
                     "auto_trip": eng.auto_trip_outs, "auto_close": eng.auto_close_outs, "auto_status": eng.auto_bk_input,
@@ -573,13 +584,28 @@ async def clear_forces(sid: str) -> dict:
 async def force_breaker(sid: str, body: BreakerBody) -> dict:
     """Move o disjuntor "no campo" (posição física), independente do modo da entrada 52A."""
     eng = _session(sid).engine
+    if body.phases is not None and len(body.phases) != 3:
+        raise HTTPException(400, "Informe a posição das três fases (A, B, C)")
+    if body.phases is None and body.closed is None and body.pole is None:
+        raise HTTPException(400, "Informe closed, phases ou pole")
     if body.winding and body.winding != 1:
         if eng.model != "787" or not 2 <= body.winding <= 4:
             raise HTTPException(400, "Enrolamento inválido")
-        eng.set_winding_breaker(body.winding, body.closed)
-        return {"closed": eng.wfield(body.winding).breaker.closed}
-    eng.local_breaker(body.closed)
-    return {"closed": eng.field.breaker.closed}
+        if body.phases is not None or (body.closed is None and body.pole is not None):
+            fld = eng.wfield(body.winding)
+            eng.set_winding_phases(body.winding, body.phases if body.phases is not None else fld.breaker.phases, body.pole)
+        else:
+            eng.set_winding_breaker(body.winding, bool(body.closed))
+        fld = eng.wfield(body.winding)
+        return {"closed": fld.breaker.closed, "phases": list(fld.breaker.phases), "pole": fld.breaker.pole}
+    if body.phases is not None or (body.closed is None and body.pole is not None):
+        eng.local_breaker_phases(body.phases if body.phases is not None else eng.field.breaker.phases, body.pole)
+    else:
+        eng.local_breaker(bool(body.closed))
+        if body.pole is not None:
+            eng.field.breaker.pole = bool(body.pole)
+    b = eng.field.breaker
+    return {"closed": b.closed, "phases": list(b.phases), "pole": b.pole}
 
 
 @app.post("/api/sessions/{sid}/sim")
@@ -601,6 +627,12 @@ async def set_sim(sid: str, body: SimBody) -> dict:
     except (ValueError, TypeError) as exc:
         raise HTTPException(400, str(exc)) from exc
     return eng.field.cfg.to_dict()
+
+
+@app.get("/api/sessions/{sid}/overcurrent")
+async def session_overcurrent(sid: str) -> dict:
+    """Ajustes 50/51 do grupo ativo no formato do app Overcurrent (importação de relés do DigitalRelay)."""
+    return overcurrent_relays(_session(sid).engine, sid)
 
 
 @app.post("/api/sessions/{sid}/systemlab")

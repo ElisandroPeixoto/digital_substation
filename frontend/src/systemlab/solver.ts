@@ -13,8 +13,10 @@
  *   A bateria é estática: o SOC é um parâmetro (não evolui no tempo); o resultado mostra a corrente CC e o tempo até o limite de SOC.
  * - Falta (opcional, `withFault`): estudo por componentes simétricas (redes de seq. positiva, negativa e zero) com a falta no terminal do
  *   elemento Falta; ver `faultStudy` no fim do arquivo.
+ * - Abertura monofásica (disjuntor com polos abertos e fechados): o mesmo estudo, em coordenadas de fase — cada disjuntor parcialmente aberto é uma
+ *   "porta" série (polo aberto: corrente zero; polo fechado: tensão zero) acoplada às redes de sequência; ver `faultStudy`.
  */
-import { FAULT_TYPES, busCells, flag, isComm, loadPQ, num, t3group, tpPhase, vgroup, type El, type Wire } from './model'
+import { FAULT_TYPES, bkPartial, bkPhases, busCells, conducts, flag, isComm, loadPQ, num, t3group, tpPhase, vgroup, type El, type Wire } from './model'
 
 export const DEFAULT_SBASE = 100 // MVA
 /** Potência de base (MVA) da última chamada de `solve` (módulo síncrono: ajustada no início de cada cálculo). */
@@ -69,6 +71,10 @@ export interface Solution {
   warnings: string[]
   /** Estudo de falta (só com `withFault` e uma Falta aplicada em ponto energizado); `res` já traz as grandezas em falta. */
   fault?: FaultStudy | null
+  /** Fasores por fase em cada terminal quando há falta e/ou disjuntor com polo aberto (estudo desequilibrado); `res` já traz essas grandezas. */
+  terms?: Map<number, FaultTerm[]>
+  /** Avisos do estudo desequilibrado (falta ou fase aberta). */
+  unbalWarns?: string[]
 }
 
 /** Fasores por fase (A, B, C) e componentes de sequência (1 = positiva, 2 = negativa, 0 = zero; valor da componente, não 3×). */
@@ -239,6 +245,9 @@ function findBaseConflicts(adj: Map<number, BaseEdge[]>, base: Map<number, numbe
 /** `ph`: defasagem (°) do transformador (a corrente em a é y·(Va − e^{jph}·Vb)). */
 interface Branch { a: number; b: number; y: Cx; ph?: number }
 
+/** Disjuntor/chave conduz em (ao menos) uma fase: disjuntor monofásico = algum polo fechado; os demais, `closed`. */
+const bkOn = (e: El): boolean => (e.kind === 'breaker' ? conducts(e) : flag(e, 'closed'))
+
 /** `energize` falso (simulação parada): fontes e inversores desligados, nada é energizado. */
 export function solve(allEls: El[], allWires: Wire[], energize = true, withFault = false, sbase = DEFAULT_SBASE, fnom = DEFAULT_FNOM): Solution {
   SBASE = Number.isFinite(sbase) && sbase > 0 ? sbase : DEFAULT_SBASE
@@ -268,7 +277,7 @@ export function solve(allEls: El[], allWires: Wire[], energize = true, withFault
   // ---- conectividade por ramos fechados (disjuntor/chave fechados, TC, transformador): ilhas CA e CC
   const uc = new UF(count)
   for (const e of els) {
-    if ((e.kind === 'breaker' || e.kind === 'switch') ? flag(e, 'closed') : (e.kind === 'tc' || e.kind === 'transformer' || e.kind === 'line')) uc.union(node(e, 0), node(e, 1))
+    if ((e.kind === 'breaker' || e.kind === 'switch') ? bkOn(e) : (e.kind === 'tc' || e.kind === 'transformer' || e.kind === 'line')) uc.union(node(e, 0), node(e, 1))
     if (e.kind === 'transformer3') { uc.union(node(e, 0), node(e, 1)); uc.union(node(e, 0), node(e, 2)) }
   }
 
@@ -402,7 +411,7 @@ export function solve(allEls: El[], allWires: Wire[], energize = true, withFault
 
   for (const e of els) {
     if (e.kind === 'breaker' || e.kind === 'switch') {
-      if (flag(e, 'closed')) branches.push({ a: node(e, 0), b: node(e, 1), y: cx(Y_SWITCH) })
+      if (bkOn(e)) branches.push({ a: node(e, 0), b: node(e, 1), y: cx(Y_SWITCH) })
     } else if (e.kind === 'tc') {
       branches.push({ a: node(e, 0), b: node(e, 1), y: cx(Y_SWITCH) })
     } else if (e.kind === 'transformer') {
@@ -640,7 +649,7 @@ export function solve(allEls: El[], allWires: Wire[], energize = true, withFault
     } else {
       // dois terminais em série: breaker, switch, tc, transformer
       const n1 = node(e, 1)
-      const closed = e.kind === 'tc' || e.kind === 'transformer' || e.kind === 'line' || flag(e, 'closed')
+      const closed = e.kind === 'tc' || e.kind === 'transformer' || e.kind === 'line' || bkOn(e)
       let y = e.kind === 'transformer' ? trafoY.get(e.id)! : e.kind === 'line' ? (lineZ.has(e.id) ? div(cx(1), lineZ.get(e.id)!.z1) : cx()) : cx(closed ? Y_SWITCH : 0)
       if ((e.kind === 'transformer' || e.kind === 'line') && abs(vOf(n0)) < 1e-9 && abs(vOf(n1)) < 1e-9) y = cx()
       const sh = e.kind === 'transformer' ? polar(1, trafoShift(e)) : cx(1)
@@ -709,7 +718,8 @@ export function solve(allEls: El[], allWires: Wire[], energize = true, withFault
   }
   stampFreq()
   if (withFault && energize) {
-    const fr = faultStudy({ els, node, nodes: [...allNodes], bk, sources, loadY, trafoY, lineZ, t3Z, invs, iBase }, res)
+    const fctx = { els, node, nodes: [...allNodes], bk, sources, loadY, trafoY, lineZ, t3Z, invs, iBase }
+    const fr = faultStudy(fctx, res) ?? (els.some((e) => e.kind === 'breaker' && bkPartial(e)) ? faultStudy({ ...fctx, noFault: true }, res) : null)
     if (fr) {
       out.res = new Map([...res, ...fr.over])
       // totais do sistema em falta
@@ -723,7 +733,9 @@ export function solve(allEls: El[], allWires: Wire[], energize = true, withFault
         else if (e.kind === 'inverter' && r.energized) { if (r.extra.p >= 0) t.gen += r.extra.p; else t.load += -r.extra.p; t.genQ += r.extra.q }
       }
       out.totals = t
-      out.fault = { info: fr.info, terms: fr.terms, warns: fr.warns }
+      out.fault = fr.info ? { info: fr.info, terms: fr.terms, warns: fr.warns } : null
+      out.terms = fr.terms
+      out.unbalWarns = fr.warns
       stampFreq()
     } else out.fault = null
   }
@@ -744,6 +756,8 @@ interface FaultCtx {
   t3Z: Map<number, T3Info>
   invs: { e: El; nAc: number; active: boolean; forming: boolean; ys: Cx; E: Cx; p: number; q: number }[]
   iBase: (n: number) => number
+  /** Ignora o elemento Falta (usado quando a falta não está em ponto energizado mas há disjuntor com polo aberto). */
+  noFault?: boolean
 }
 
 const A1 = polar(1, 120) // operador a
@@ -799,31 +813,36 @@ const rot3 = (k: number): Cx => { const m = ((k % 3) + 3) % 3; return m === 0 ? 
 
 interface SeqI { i1: Cx; i2: Cx; i0: Cx }
 
-function faultStudy(ctx: FaultCtx, base: Map<number, ElResult>): { info: FaultInfo; terms: Map<number, FaultTerm[]>; warns: string[]; over: Map<number, ElResult> } | null {
+/** Estudo desequilibrado por componentes simétricas: a falta (opcional) no terminal do elemento Falta e os disjuntores monofásicos com polos
+ *  abertos (opcional). `info` é nulo quando só há fase aberta (sem falta). */
+function faultStudy(ctx: FaultCtx, base: Map<number, ElResult>): { info: FaultInfo | null; terms: Map<number, FaultTerm[]>; warns: string[]; over: Map<number, ElResult> } | null {
   const { els, node, bk: bk0, sources, loadY, trafoY, lineZ, t3Z, invs, iBase: iBase0 } = ctx
-  const faults = els.filter((e) => e.kind === 'fault' && flag(e, 'on'))
-  if (faults.length === 0) return null
+  const faults = ctx.noFault ? [] : els.filter((e) => e.kind === 'fault' && flag(e, 'on'))
+  // disjuntores monofásicos com polos abertos e fechados: portas série do estudo (só as que ligam dois nós distintos e energizados)
+  const ports = els.filter((e) => e.kind === 'breaker' && bkPartial(e) && node(e, 0) !== node(e, 1))
+  if (faults.length === 0 && ports.length === 0) return null
+  const portIds = new Set(ports.map((e) => e.id))
   const warns: string[] = []
-  const fe = faults[0]
-  if (faults.length > 1) warns.push(`Mais de uma falta aplicada: só a primeira (${fe.name}) é calculada.`)
+  const fe: El | undefined = faults[0]
+  if (faults.length > 1 && fe) warns.push(`Mais de uma falta aplicada: só a primeira (${fe.name}) é calculada.`)
   // falta em uma linha: o ponto fica a `pos`% do terminal 1; a linha é dividida em dois trechos por um nó interno
-  const fl = els.find((e) => e.kind === 'line' && node(e, 2) === node(fe, 0))        // falta ligada ao ponto central de uma linha
-  const posFrac = Math.min(0.9999, Math.max(0.0001, num(fe, 'pos') / 100))
+  const fl = fe ? els.find((e) => e.kind === 'line' && node(e, 2) === node(fe, 0)) : undefined        // falta ligada ao ponto central de uma linha
+  const posFrac = fe ? Math.min(0.9999, Math.max(0.0001, num(fe, 'pos') / 100)) : 0.5
   let nx = ctx.nodes.length ? Math.max(...ctx.nodes) + 1 : 0
   const mid = fl ? nx++ : -1
   const cn = new Map<number, number>()                                   // nó comum (seq. zero) de cada transformador de 3 enrolamentos
   for (const e of els) if (e.kind === 'transformer3') cn.set(e.id, nx++)
   const nodes = [...ctx.nodes, ...(fl ? [mid] : []), ...cn.values()]
-  const f = fl ? mid : node(fe, 0)
+  const f = fe ? (fl ? mid : node(fe, 0)) : -1
   const bk = (n: number) => (n === mid && fl ? bk0(node(fl, 0)) : bk0(n))
   const iBase = (n: number) => (n === mid && fl ? iBase0(node(fl, 0)) : iBase0(n))
-  if (!(bk(f) > 0)) return null
+  if (fe && !(bk(f) > 0)) return null
   const N = nodes.length
   const pos = new Map(nodes.map((n, i) => [n, i]))
-  const fi = pos.get(f)!
+  const fi = fe ? pos.get(f)! : -1
 
   /** Rede de sequência `seq` (1, 2 ou 0): matriz Y e injeções de Norton (só a positiva tem fontes). */
-  const net = (seq: 1 | 2 | 0) => {
+  const net = (seq: 1 | 2 | 0, withPorts = true) => {
     const Y: Cx[][] = Array.from({ length: N }, () => Array.from({ length: N }, () => cx()))
     const I: Cx[] = Array.from({ length: N }, () => cx())
     for (let i = 0; i < N; i++) Y[i][i] = cx(LEAK)
@@ -839,8 +858,10 @@ function faultStudy(ctx: FaultCtx, base: Map<number, ElResult>): { info: FaultIn
     const shunt = (n: number, y: Cx) => { const i = pos.get(n)!; Y[i][i] = add(Y[i][i], y) }
     const inject = (n: number, c: Cx) => { const i = pos.get(n)!; I[i] = add(I[i], c) }
     for (const e of els) {
-      if (e.kind === 'breaker' || e.kind === 'switch') {
-        if (flag(e, 'closed')) stamp(node(e, 0), node(e, 1), cx(Y_SWITCH))
+      if (e.kind === 'breaker' && portIds.has(e.id)) {
+        if (withPorts) stamp(node(e, 0), node(e, 1), cx(Y_SWITCH))              // porta série: só na rede "intacta" (pré-evento)
+      } else if (e.kind === 'breaker' || e.kind === 'switch') {
+        if (bkOn(e)) stamp(node(e, 0), node(e, 1), cx(Y_SWITCH))
       } else if (e.kind === 'tc') {
         stamp(node(e, 0), node(e, 1), cx(Y_SWITCH))
       } else if (e.kind === 'transformer') {
@@ -904,6 +925,8 @@ function faultStudy(ctx: FaultCtx, base: Map<number, ElResult>): { info: FaultIn
   const n1 = net(1)
   const n2 = net(2)
   const n0 = net(0)
+  // redes sem os disjuntores-porta (circuito aberto entre os terminais), na ordem seq. 1, 2, 0: base do equivalente de Thévenin de cada porta
+  const nb = ports.length ? ([1, 2, 0] as const).map((q) => net(q, false)) : null
 
   // ---- seq. positiva pré-falta; inversores seguidores = corrente constante (iterada)
   const inj = new Map<number, Cx>()
@@ -926,22 +949,23 @@ function faultStudy(ctx: FaultCtx, base: Map<number, ElResult>): { info: FaultIn
     V1 = nv
     if (done) break
   }
-  const vpre = V1[fi]
-  if (abs(vpre) < 1e-6) return null
+  const vpre = fe ? V1[fi] : cx()
+  if (fe && abs(vpre) < 1e-6) return null
 
   // ---- impedâncias de Thévenin e colunas Z (resposta a 1 pu injetado no ponto da falta)
+  const zeroN = (): Cx[] => Array.from({ length: N }, () => cx())
   const unit = Array.from({ length: N }, (_, i) => (i === fi ? cx(1) : cx()))
-  const X1 = gauss(n1.Y, unit)
-  const X2 = gauss(n2.Y, unit)
-  const X0 = gauss(n0.Y, unit)
-  const Z1 = X1[fi]
-  const Z2 = X2[fi]
-  const Z0 = X0[fi]
-  const z0open = abs(Z0) > 1e4
-  const zBase = (bk(f) * bk(f)) / SBASE
-  const rf = Math.max(num(fe, 'rf'), 0)
+  const X1 = fe ? gauss(n1.Y, unit) : zeroN()
+  const X2 = fe ? gauss(n2.Y, unit) : zeroN()
+  const X0 = fe ? gauss(n0.Y, unit) : zeroN()
+  const Z1 = fe ? X1[fi] : cx()
+  const Z2 = fe ? X2[fi] : cx()
+  const Z0 = fe ? X0[fi] : cx()
+  const z0open = fe ? abs(Z0) > 1e4 : false
+  const zBase = fe ? (bk(f) * bk(f)) / SBASE : 1
+  const rf = fe ? Math.max(num(fe, 'rf'), 0) : 0
   const zf = rf / zBase
-  const ftype = Math.round(num(fe, 'type'))
+  const ftype = fe ? Math.round(num(fe, 'type')) : -1
   const label = FAULT_TYPES.find((t) => t.v === ftype)?.l ?? 'Falta'
   // fase de referência (s): falta à terra = a faltada (A,B,C = 0,1,2); entre fases e bifásica-terra = a não envolvida (AB → C, BC → A, CA → B)
   const sIdx = ftype === 0 ? 0 : ftype <= 3 ? ftype - 1 : ftype <= 6 ? [2, 0, 1][ftype - 4] : [2, 0, 1][ftype - 7]
@@ -949,30 +973,160 @@ function faultStudy(ctx: FaultCtx, base: Map<number, ElResult>): { info: FaultIn
   let c2: Cx = cx()
   let c0: Cx = cx()
   const Z0f = add(Z0, cx(3 * zf))
-  if (ftype === 0) {
-    I1 = div(vpre, add(Z1, cx(zf)))
-  } else if (ftype <= 3) {
-    I1 = div(vpre, add(add(Z1, Z2), Z0f))
-    c2 = cx(1)
-    c0 = cx(1)
-  } else if (ftype <= 6) {
-    I1 = div(vpre, add(add(Z1, Z2), cx(zf)))
-    c2 = cx(-1)
-  } else {
-    const den = add(Z2, Z0f)
-    I1 = div(vpre, add(Z1, div(mul(Z2, Z0f), den)))
-    c2 = sub(cx(), div(Z0f, den))
-    c0 = sub(cx(), div(Z2, den))
+  if (fe && ports.length === 0) {
+    if (ftype === 0) {
+      I1 = div(vpre, add(Z1, cx(zf)))
+    } else if (ftype <= 3) {
+      I1 = div(vpre, add(add(Z1, Z2), Z0f))
+      c2 = cx(1)
+      c0 = cx(1)
+    } else if (ftype <= 6) {
+      I1 = div(vpre, add(add(Z1, Z2), cx(zf)))
+      c2 = cx(-1)
+    } else {
+      const den = add(Z2, Z0f)
+      I1 = div(vpre, add(Z1, div(mul(Z2, Z0f), den)))
+      c2 = sub(cx(), div(Z0f, den))
+      c0 = sub(cx(), div(Z2, den))
+    }
   }
-  const I2 = mul(mul(c2, I1), rot3(sIdx))
-  const I0 = mul(mul(c0, I1), rot3(-sIdx))
-  if (z0open && ftype >= 1 && ftype <= 3) warns.push('Sem caminho de sequência zero (sem aterramento até o ponto): a falta monofásica não produz corrente.')
-  else if (z0open && ftype >= 7) warns.push('Sem caminho de sequência zero: a falta bifásica com neutro se comporta como bifásica.')
+  let I2 = mul(mul(c2, I1), rot3(sIdx))
+  let I0 = mul(mul(c0, I1), rot3(-sIdx))
+  if (fe && z0open && ftype >= 1 && ftype <= 3) warns.push('Sem caminho de sequência zero (sem aterramento até o ponto): a falta monofásica não produz corrente.')
+  else if (fe && z0open && ftype >= 7) warns.push('Sem caminho de sequência zero: a falta bifásica com neutro se comporta como bifásica.')
+
+  // tensões de sequência pós-evento em todos os nós e correntes de sequência de cada disjuntor-porta (p → q)
+  let V1p: Cx[] = fe ? V1.map((v, k) => sub(v, mul(X1[k], I1))) : [...V1]
+  let V2p: Cx[] = fe ? X2.map((x) => sub(cx(), mul(x, I2))) : zeroN()
+  let V0p: Cx[] = fe ? X0.map((x) => sub(cx(), mul(x, I0))) : zeroN()
+  const portI = new Map<number, SeqI>()
+  if (ports.length) {
+    // ---- abertura monofásica: disjuntores parcialmente abertos (e a falta, se houver) resolvidos em coordenadas de fase.
+    // Cada polo é uma porta série: aberto = corrente zero; fechado = tensão zero. A falta é uma porta em derivação (nó → terra).
+    const m = ports.length
+    const P = ports.map((e) => ({ e, p: pos.get(node(e, 0))!, q: pos.get(node(e, 1))! }))
+    const nbY = nb!.map((n) => n.Y)                                         // [seq. 1, seq. 2, seq. 0]
+    const xPort = P.map(({ p, q }) => nbY.map((Y) => { const r = zeroN(); r[q] = cx(1); r[p] = cx(-1); return gauss(Y, r) }))
+    const xF = fe ? nbY.map((Y) => gauss(Y, unit)) : null
+    const zss = (sq: number, j: number, k: number) => sub(xPort[k][sq][P[j].q], xPort[k][sq][P[j].p])
+    const zsf = (sq: number, j: number) => (xF ? sub(xF[sq][P[j].p], xF[sq][P[j].q]) : cx())
+    const zfs = (sq: number, k: number) => (xF ? sub(cx(), xPort[k][sq][fi]) : cx())
+    const zff = (sq: number) => (xF ? xF[sq][fi] : cx())
+    /** Matriz 3×3 (fases A, B, C) de uma impedância de sequência: M·diag(z0, z1, z2)·M⁻¹. */
+    const phZ = (a: Cx, b: Cx, c: Cx): Cx[][] => {                         // a = seq. 1, b = seq. 2, c = seq. 0
+      const col = [[cx(1), cx(1), cx(1)], [cx(1), A2, A1], [cx(1), A1, A2]]  // colunas de M: seq. 0, 1, 2
+      const row = [[cx(1), cx(1), cx(1)], [cx(1), A1, A2], [cx(1), A2, A1]]  // linhas de 3·M⁻¹
+      const zz = [c, a, b]
+      return Array.from({ length: 3 }, (_, r) => Array.from({ length: 3 }, (_, q) => {
+        let acc = cx()
+        for (let k = 0; k < 3; k++) acc = add(acc, mul(mul(col[k][r], zz[k]), mul(row[k][q], cx(1 / 3))))
+        return acc
+      }))
+    }
+    const toSeq = (a: Cx, b: Cx, c: Cx): SeqI => ({
+      i0: mul(add(add(a, b), c), cx(1 / 3)),
+      i1: mul(add(add(a, mul(A1, b)), mul(A2, c)), cx(1 / 3)),
+      i2: mul(add(add(a, mul(A2, b)), mul(A1, c)), cx(1 / 3)),
+    })
+    // corrente pré-evento de cada porta (seq. positiva, p → q) e tensão de circuito aberto equivalente
+    const Ipre = P.map(({ p, q }) => mul(sub(V1[p], V1[q]), cx(Y_SWITCH)))
+    const E1 = P.map(({ p, q }, j) => Ipre.reduce((acc, ip, k) => add(acc, mul(zss(0, j, k), ip)), sub(V1[p], V1[q])))
+    const E1F = fe ? Ipre.reduce((acc, ip, k) => sub(acc, mul(xPort[k][0][fi], ip)), V1[fi]) : cx()
+    const seq1Ph = [cx(1), A2, A1]                                          // fasores de uma tensão de seq. positiva unitária (A, B, C)
+    const n = 6 * m + 6
+    const Am: Cx[][] = Array.from({ length: n }, () => Array.from({ length: n }, () => cx()))
+    const bv: Cx[] = Array.from({ length: n }, () => cx())
+    const IS = (j: number, i: number) => 3 * j + i
+    const VS = (j: number, i: number) => 3 * m + 3 * j + i
+    const IF = (i: number) => 6 * m + i
+    const VF = (i: number) => 6 * m + 3 + i
+    // (a) rede vista de cada porta série: V_s + Σ Z·I = E
+    for (let j = 0; j < m; j++) {
+      const blocks = P.map((_, k) => phZ(zss(0, j, k), zss(1, j, k), zss(2, j, k)))
+      const bf = phZ(zsf(0, j), zsf(1, j), zsf(2, j))
+      for (let i = 0; i < 3; i++) {
+        const r = 3 * j + i
+        Am[r][VS(j, i)] = cx(1)
+        for (let k = 0; k < m; k++) for (let l = 0; l < 3; l++) Am[r][IS(k, l)] = add(Am[r][IS(k, l)], blocks[k][i][l])
+        for (let l = 0; l < 3; l++) Am[r][IF(l)] = add(Am[r][IF(l)], bf[i][l])
+        bv[r] = mul(E1[j], seq1Ph[i])
+      }
+    }
+    // (b) rede vista do ponto da falta: V_f + Σ Z·I = E
+    {
+      const bs = P.map((_, k) => phZ(zfs(0, k), zfs(1, k), zfs(2, k)))
+      const bff = phZ(zff(0), zff(1), zff(2))
+      for (let i = 0; i < 3; i++) {
+        const r = 3 * m + i
+        Am[r][VF(i)] = cx(1)
+        for (let k = 0; k < m; k++) for (let l = 0; l < 3; l++) Am[r][IS(k, l)] = add(Am[r][IS(k, l)], bs[k][i][l])
+        for (let l = 0; l < 3; l++) Am[r][IF(l)] = add(Am[r][IF(l)], bff[i][l])
+        bv[r] = mul(E1F, seq1Ph[i])
+      }
+    }
+    // (c) polos: aberto → corrente zero; fechado → tensão zero
+    for (let j = 0; j < m; j++) {
+      const ph = bkPhases(P[j].e)
+      for (let i = 0; i < 3; i++) Am[3 * m + 3 + 3 * j + i][ph[i] ? VS(j, i) : IS(j, i)] = cx(1)
+    }
+    // (d) condições da falta (Rf entre fases/à terra como no estudo de seq.: zf), ou corrente nula sem falta
+    const d0 = 6 * m + 3
+    const setRow = (r: number, terms: [number, Cx][]) => { for (const [c, v] of terms) Am[r][c] = add(Am[r][c], v) }
+    const one = cx(1)
+    const neg = cx(-1)
+    const mzf = cx(-zf)
+    if (!fe) {
+      for (let i = 0; i < 3; i++) setRow(d0 + i, [[IF(i), one]])
+    } else if (ftype === 0) {
+      setRow(d0, [[VF(0), one], [IF(0), mzf], [VF(1), neg], [IF(1), cx(zf)]])
+      setRow(d0 + 1, [[VF(1), one], [IF(1), mzf], [VF(2), neg], [IF(2), cx(zf)]])
+      setRow(d0 + 2, [[IF(0), one], [IF(1), one], [IF(2), one]])
+    } else if (ftype <= 3) {
+      const x = ftype - 1
+      setRow(d0, [[VF(x), one], [IF(x), mzf]])
+      setRow(d0 + 1, [[IF((x + 1) % 3), one]])
+      setRow(d0 + 2, [[IF((x + 2) % 3), one]])
+    } else if (ftype <= 6) {
+      const x = ftype - 4
+      const y = (x + 1) % 3
+      setRow(d0, [[IF((x + 2) % 3), one]])
+      setRow(d0 + 1, [[IF(x), one], [IF(y), one]])
+      setRow(d0 + 2, [[VF(x), one], [VF(y), neg], [IF(x), mzf]])
+    } else {
+      const x = ftype - 7
+      const y = (x + 1) % 3
+      setRow(d0, [[IF((x + 2) % 3), one]])
+      setRow(d0 + 1, [[VF(x), one], [VF(y), neg]])
+      setRow(d0 + 2, [[VF(x), one], [IF(x), mzf], [IF(y), mzf]])
+    }
+    const u = gauss(Am, bv)
+    const sq: SeqI[] = P.map((_, j) => toSeq(u[IS(j, 0)], u[IS(j, 1)], u[IS(j, 2)]))
+    P.forEach(({ e }, j) => portI.set(e.id, sq[j]))
+    if (fe) {
+      const fs = toSeq(u[IF(0)], u[IF(1)], u[IF(2)])
+      I1 = fs.i1; I2 = fs.i2; I0 = fs.i0
+    }
+    V1p = V1.map((v, k) => {
+      let acc = v
+      sq.forEach((c, j) => { acc = add(acc, mul(xPort[j][0][k], sub(c.i1, Ipre[j]))) })
+      return xF ? sub(acc, mul(xF[0][k], I1)) : acc
+    })
+    V2p = zeroN().map((_, k) => {
+      let acc = cx()
+      sq.forEach((c, j) => { acc = add(acc, mul(xPort[j][1][k], c.i2)) })
+      return xF ? sub(acc, mul(xF[1][k], I2)) : acc
+    })
+    V0p = zeroN().map((_, k) => {
+      let acc = cx()
+      sq.forEach((c, j) => { acc = add(acc, mul(xPort[j][2][k], c.i0)) })
+      return xF ? sub(acc, mul(xF[2][k], I0)) : acc
+    })
+  }
 
   // ---- tensões de sequência em todos os nós (superposição) e correntes dos elementos
   const vs = (n: number) => {
     const i = pos.get(n)!
-    return { v1: sub(V1[i], mul(X1[i], I1)), v2: sub(cx(), mul(X2[i], I2)), v0: sub(cx(), mul(X0[i], I0)) }
+    return { v1: V1p[i], v2: V2p[i], v0: V0p[i] }
   }
   const toPh = (v1: Cx, v2: Cx, v0: Cx) => ({
     a: add(add(v0, v1), v2),
@@ -1001,12 +1155,15 @@ function faultStudy(ctx: FaultCtx, base: Map<number, ElResult>): { info: FaultIn
   for (const e of els) {
     const b0 = base.get(e.id)
     if (!b0 || e.kind === 'battery' || e.kind === 'ied') continue
-    const ports = e.kind === 'source' || e.kind === 'load' || e.kind === 'tp' || e.kind === 'fault' || e.kind === 'bus' ? 1 : e.kind === 'transformer3' ? 3 : 2
-    const nodesOf = e.id === fe.id && fl ? [mid] : Array.from({ length: ports }, (_, k) => node(e, k))
+    const nPortsOf = e.kind === 'source' || e.kind === 'load' || e.kind === 'tp' || e.kind === 'fault' || e.kind === 'bus' ? 1 : e.kind === 'transformer3' ? 3 : 2
+    const nodesOf = fe && e.id === fe.id && fl ? [mid] : Array.from({ length: nPortsOf }, (_, k) => node(e, k))
     const V = nodesOf.map((n) => vs(n))
     let I: SeqI[] = V.map(() => zero)
-    if (e.kind === 'breaker' || e.kind === 'switch' || e.kind === 'tc') {
-      if (e.kind === 'tc' || flag(e, 'closed')) {
+    if (e.kind === 'breaker' && portIds.has(e.id)) {
+      const pi = portI.get(e.id)!                                  // disjuntor com polo aberto: corrente por sequência (p → q) da solução em fases
+      I = [pi, { i1: sub(cx(), pi.i1), i2: sub(cx(), pi.i2), i0: sub(cx(), pi.i0) }]
+    } else if (e.kind === 'breaker' || e.kind === 'switch' || e.kind === 'tc') {
+      if (e.kind === 'tc' || bkOn(e)) {
         const y = cx(Y_SWITCH)
         const ia: SeqI = { i1: mul(sub(V[0].v1, V[1].v1), y), i2: mul(sub(V[0].v2, V[1].v2), y), i0: mul(sub(V[0].v0, V[1].v0), y) }
         I = [ia, { i1: sub(cx(), ia.i1), i2: sub(cx(), ia.i2), i0: sub(cx(), ia.i0) }]
@@ -1078,7 +1235,7 @@ function faultStudy(ctx: FaultCtx, base: Map<number, ElResult>): { info: FaultIn
         I = [{ i1: a1, i2: a2, i0: a0 }, { i1: b1, i2: b2, i0: b0 }]
       }
     } else if (e.kind === 'fault') {
-      I = [e.id === fe.id ? { i1: I1, i2: I2, i0: I0 } : zero]
+      I = [fe && e.id === fe.id ? { i1: I1, i2: I2, i0: I0 } : zero]
     } else if (e.kind === 'inverter') {
       const v = invs.find((x) => x.e.id === e.id)!
       const ac = V[1]
@@ -1096,7 +1253,7 @@ function faultStudy(ctx: FaultCtx, base: Map<number, ElResult>): { info: FaultIn
     terms.set(e.id, ts)
     // ---- ElResult compatível com painel/diagrama: tensão = menor fase-fase; corrente = maior fase
     const r: ElResult = { ...b0, v: [...b0.v], i: [...b0.i], p: [...b0.p], q: [...b0.q], extra: { ...b0.extra } }
-    r.v = nodesOf.map((n, k) => ({ mag: llMin(V[k].v1, V[k].v2, V[k].v0) * bk(n), ang: ts[k].v.a.ang }))
+    r.v = nodesOf.map((n, k) => ({ mag: (llMin(V[k].v1, V[k].v2, V[k].v0) * bk(n)) / Math.sqrt(3), ang: ts[k].v.a.ang }))   // llMin está em pu fase-neutro: × kV de linha ÷ √3
     r.i = ts.map((t) => maxI(t.i))
     if (e.kind === 'inverter') r.i = [{ mag: 0, ang: 0 }, maxI(ts[1].i)]
     if (e.kind !== 'bus' && e.kind !== 'tp' && e.kind !== 'fault') {
@@ -1125,12 +1282,13 @@ function faultStudy(ctx: FaultCtx, base: Map<number, ElResult>): { info: FaultIn
       r.extra = { ...r.extra, vsec: (q.kv / vp) * num(e, 'vs'), kvm: q.kv, angm: q.ang, lna: ts[0].v.a.mag, anga: ts[0].v.a.ang }
     }
     if (e.kind === 'fault') {
-      r.extra = { ...r.extra, ifault: e.id === fe.id ? maxI(ts[0].i).mag : 0, pos: e.id === fe.id && fl ? Math.min(100, Math.max(0, num(fe, 'pos'))) : -1 }
+      r.extra = { ...r.extra, ifault: fe && e.id === fe.id ? maxI(ts[0].i).mag : 0, pos: fe && e.id === fe.id && fl ? Math.min(100, Math.max(0, num(fe, 'pos'))) : -1 }
       r.energized = true
-      if (e.id === fe.id) r.note = label
+      if (fe && e.id === fe.id) r.note = label
     }
     over.set(e.id, r)
   }
+  if (!fe) return { info: null, terms, warns, over }
   const fterm = terms.get(fe.id)![0]
   const zOhm = (z: Cx): Ph => ({ mag: abs(z) * zBase, ang: deg(z) })
   const info: FaultInfo = { elId: fe.id, type: ftype, label, rf, i: fterm.i, v: fterm.v, z1: zOhm(Z1), z2: zOhm(Z2), z0: z0open ? null : zOhm(Z0), ...(fl ? { line: { name: fl.name, pos: Math.min(100, Math.max(0, num(fe, 'pos'))) } } : {}) }

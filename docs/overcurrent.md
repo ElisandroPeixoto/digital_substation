@@ -3,7 +3,7 @@
 Aplicativo do Eclipse para montar o **coordenograma de sobrecorrente**: o usuário informa os ajustes das funções **51** (temporizada) e **50** (instantânea / tempo definido)
 de fase e de neutro de um ou mais relés, e o app plota as curvas tempo × corrente. Rota: `#/overcurrent`.
 
-É um aplicativo **somente de frontend**. As curvas são as mesmas do relé SEL-751 (constantes de `backend/app/curves.py`, tabelas 4.20 a 4.22 do manual);
+É um aplicativo **de frontend**: só usa o backend ao **importar relés do DigitalRelay** (abaixo). As curvas são as mesmas do relé SEL-751 (constantes de `backend/app/curves.py`, tabelas 4.20 a 4.22 do manual);
 para a teoria das funções veja [`funcoes-50-51.md`](funcoes-50-51.md).
 
 | Arquivo | Conteúdo |
@@ -11,7 +11,20 @@ para a teoria das funções veja [`funcoes-50-51.md`](funcoes-50-51.md).
 | `frontend/src/overcurrent/curves.ts` | Constantes das curvas U1–U5, C1–C5, E1–E3 e `time51()`. |
 | `frontend/src/overcurrent/model.ts` | Relés, elementos, cores/estilos de linha e `buildCurves()` (curvas em A primários). |
 | `frontend/src/overcurrent/Chart.tsx` | Gráfico log-log em SVG, eixos, curva de falta e tooltip ao passar o mouse. |
-| `frontend/src/overcurrent/OvercurrentApp.tsx` | Painel de ajustes, legenda com ocultar/mostrar e tabela de tempos. |
+| `frontend/src/overcurrent/OvercurrentApp.tsx` | Painel de ajustes, legenda com ocultar/mostrar, tabela de tempos e importação do DigitalRelay. |
+| `backend/app/ocexport.py` | `overcurrent_relays(engine)`: ajustes 50/51 do relé no formato do app (`GET /api/sessions/{sid}/overcurrent`); testes `test_oc_export.py`. |
+
+## Importar relés do DigitalRelay
+
+O botão **⇩ DigitalRelay** (cabeçalho dos Ajustes) lista os relés abertos no DigitalRelay (SEL-751, SEL-787 e SEL-311C; o SEL-2440 não tem proteção) e importa os
+marcados com os ajustes **já inseridos** (grupo ativo e edições do simulador). Para cada relé entram:
+
+- **TC:** `CTR` (fase) e `CTRN` (neutro). No SEL-787 vira **um relé por enrolamento** (`<relé> W1`, `W2`…, com o `CTRn` de cada um; o neutro vem do canal IN1 no W1).
+- **51 fase / 51 neutro:** pickup (A sec.), curva, dial (TD), CT e MR. **50 fase / 50 neutro:** pickup (A sec.) e atraso (s; no 311C, 67xD em ciclos convertidos).
+- **Neutro:** canal `IN` com `CTRN`; se o relé não tem elemento no canal IN (ex.: SEL-311C), o residual `IG` com `CTR`.
+- **Um nível por família:** o Overcurrent tem um 51 e um 50 de fase e de neutro por relé; entra o **primeiro nível habilitado** (ex.: 50P1) e os demais (50P2…) são listados como aviso. Elementos em OFF entram desligados; fases individuais (51A/B/C) e seq. negativa não são importadas.
+- **Importar de novo** atualiza os relés já importados (identificados por `src` = `<sessão>:<enrolamento>`), mantendo id e cor, em vez de duplicar. Os ajustes ficam no estado do app (`overcurrent.state`) e passam a ser editáveis; mudanças posteriores no DigitalRelay só chegam importando de novo.
+
 
 ## Como usar
 

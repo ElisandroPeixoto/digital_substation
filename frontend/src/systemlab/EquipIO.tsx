@@ -16,7 +16,7 @@ const nextId = (a: { id: number }[]) => Math.max(0, ...a.map((x) => x.id)) + 1
 const relayLabel = (o: IedOpt) => `${o.name}${o.s ? ` · ${(o.s.device || o.s.relay_id).slice(0, 24)}` : ' (relé encerrado)'}`
 
 /** Sinalização fixa do disjuntor: a posição (1 = fechado) vai para as entradas digitais escolhidas, uma por relé. */
-function BreakerStatusSignal({ el, ieds, closed, onChange }: { el: El; ieds: IedOpt[]; closed: boolean; onChange: Upd }) {
+function BreakerStatusSignal({ el, ieds, closed, partial, onChange }: { el: El; ieds: IedOpt[]; closed: boolean; partial?: boolean; onChange: Upd }) {
   const list = el.bkst ?? []
   const set = (id: number, f: (r: RelayOut) => RelayOut) => onChange((x) => ({ ...x, bkst: (x.bkst ?? []).map((r) => (r.id === id ? f(r) : r)) }))
   const add = () => onChange((x) => ({ ...x, bkst: [...(x.bkst ?? []), { id: nextId(x.bkst ?? []), ied: ieds.length === 1 ? ieds[0].id : undefined }] }))
@@ -27,7 +27,8 @@ function BreakerStatusSignal({ el, ieds, closed, onChange }: { el: El; ieds: Ied
         <b>Estado do Disjuntor</b>
         <span className="sl-io-fix-tag" title="Sinalização fixa do disjuntor: não pode ser removida">fixa</span>
         <span className="spacer" />
-        <span className={`bk bk-${closed ? 'closed' : 'open'}`}>{closed ? 'FECHADO' : 'ABERTO'}</span>
+        <span className={`bk bk-${partial ? 'partial' : closed ? 'closed' : 'open'}`} title={partial ? 'Disjuntor monofásico com polo aberto: a entrada de estado vale 1 só com as três fases fechadas' : undefined}>
+          {partial ? 'FASE ABERTA' : closed ? 'FECHADO' : 'ABERTO'}</span>
       </div>
       {list.map((r) => {
         const o = ieds.find((x) => x.id === r.ied)
@@ -55,10 +56,12 @@ function BreakerStatusSignal({ el, ieds, closed, onChange }: { el: El; ieds: Ied
 }
 
 /** Sinalizações internas do equipamento: cada uma liga uma entrada digital de um relé e pode ser atuada daqui. */
-export function SignalsEditor({ el, ieds, onChange, onFire, hints, closed }: {
+export function SignalsEditor({ el, ieds, onChange, onFire, hints, closed, partial }: {
   el: El; ieds: IedOpt[]; onChange: Upd; onFire: (sg: EquipSignal, on: boolean) => void; hints: boolean
   /** Disjuntor: posição atual (mostra a sinalização fixa Estado do Disjuntor). */
   closed?: boolean
+  /** Disjuntor monofásico com polo aberto. */
+  partial?: boolean
 }) {
   const list = el.sigs ?? []
   const set = (id: number, f: (s: EquipSignal) => EquipSignal) => onChange((x) => ({ ...x, sigs: (x.sigs ?? []).map((s) => (s.id === id ? f(s) : s)) }))
@@ -75,7 +78,7 @@ export function SignalsEditor({ el, ieds, onChange, onFire, hints, closed }: {
             relé; num relé que monitora este disjuntor ela passa a ser a entrada de estado dele (no lugar da 52A do DigitalRelay).</>}
         </p>
       )}
-      {el.kind === 'breaker' && <BreakerStatusSignal el={el} ieds={ieds} closed={closed ?? true} onChange={onChange} />}
+      {el.kind === 'breaker' && <BreakerStatusSignal el={el} ieds={ieds} closed={closed ?? true} partial={partial} onChange={onChange} />}
       {list.map((sg) => {
         const o = ieds.find((x) => x.id === sg.ied)
         const missing = sg.ied != null && !o?.s

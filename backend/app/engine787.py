@@ -259,6 +259,20 @@ class Relay787Engine(RelayEngine):
         self.vals["CLOSE1"] = 0.0
         self._close_t[1] = 0.0
 
+    def local_breaker_phases(self, phases, pole: bool | None = None) -> None:
+        self.field.force_phases(phases, pole)
+        self.vals["CLOSE1"] = 0.0
+        self._close_t[1] = 0.0
+
+    def set_winding_phases(self, n: int, phases, pole: bool | None = None) -> None:
+        """Manobra por polo do disjuntor do enrolamento n (n = 1 a 4)."""
+        if n == 1:
+            self.local_breaker_phases(phases, pole)
+        else:
+            self.wfield(n).force_phases(phases, pole)
+            self.vals[f"CLOSE{n}"] = 0.0
+            self._close_t[n] = 0.0
+
     def breaker_windings(self) -> list[dict]:
         """Disjuntor de cada enrolamento com bobina ou entrada de estado (para o cartão Disjuntor (campo))."""
         out = []
@@ -267,7 +281,7 @@ class Relay787Engine(RelayEngine):
             if n > 1 and not (c["trip"] or c["close"] or n in self.bk_inputs):
                 continue
             bk = self.wfield(n).breaker
-            out.append({"n": n, "state": bk.state(), "closed": bk.closed, "operations": bk.open_count,
+            out.append({"n": n, "state": bk.state(), "closed": bk.closed, "phases": list(bk.phases), "pole": bk.pole, "operations": bk.open_count,
                         "trip_vars": list(c["trip"]), "close_vars": list(c["close"]), "status_var": self.bk_inputs.get(n, "")})
         return out
 

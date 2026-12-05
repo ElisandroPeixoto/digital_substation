@@ -106,15 +106,33 @@ class SimConfig:
 
 @dataclass
 class Breaker:
-    closed: bool = True
+    """Disjuntor. ``phases`` = posição de cada polo (A, B, C; True = fechado); ``pole`` = abertura monofásica habilitada
+    (a interface mostra e comanda as fases). ``closed`` = os três polos fechados (é o que o 52A e o restante do sistema enxergam);
+    atribuir a ``closed`` move os três polos."""
+    phases: list = field(default_factory=lambda: [True, True, True])
+    pole: bool = False
     moving: str | None = None          # "opening" | "closing"
     left: float = 0.0
     open_count: int = 0
 
+    @property
+    def closed(self) -> bool:
+        return all(self.phases)
+
+    @closed.setter
+    def closed(self, value: bool) -> None:
+        self.phases[:] = [bool(value)] * 3
+
+    @property
+    def any_closed(self) -> bool:
+        return any(self.phases)
+
     def state(self) -> str:
         if self.moving:
             return self.moving
-        return "closed" if self.closed else "open"
+        if all(self.phases):
+            return "closed"
+        return "open" if not any(self.phases) else "partial"
 
 
 class FieldSim:
@@ -124,8 +142,12 @@ class FieldSim:
 
     # ------------------------------------------------------------ fasores
     def conducting(self) -> bool:
-        """Há corrente no circuito? Com "Simular disjuntor" desligado não há disjuntor: a posição guardada é ignorada."""
-        return self.breaker.closed or not self.cfg.breaker_auto
+        """Há corrente no circuito (em alguma fase)? Com "Simular disjuntor" desligado não há disjuntor: a posição guardada é ignorada."""
+        return self.breaker.any_closed or not self.cfg.breaker_auto
+
+    def phase_on(self, i: int) -> bool:
+        """A fase ``i`` (0 = A, 1 = B, 2 = C) conduz? Polo aberto = corrente zero nessa fase."""
+        return self.breaker.phases[i] or not self.cfg.breaker_auto
 
     def phasors(self, ignore_switch: bool = False):
         """Retorna (I, V) como dicts de complexos em valores primários. `ignore_switch`: ignora a chave de injeção (valores ajustados, só para exibição).
@@ -152,6 +174,9 @@ class FieldSim:
         if faulted:
             for ph, (ang, sign) in _FAULT_PHASORS[cfg.fault_type].items():
                 I[ph] = cmath.rect(cfg.fault_current * sign, math.radians(ang))
+        for i, ph in enumerate("ABC"):                 # polo aberto (abertura monofásica): corrente zero nessa fase
+            if not self.phase_on(i):
+                I[ph] = 0j
         return I, V
 
     def vs_phasor(self) -> complex:
@@ -181,9 +206,10 @@ class FieldSim:
 
     # ---------------------------------------------------------- disjuntor
     def step_breaker(self, dt: float, trip_coil: bool, close_coil: bool) -> None:
+        """Bobinas (trifásicas): TRIP abre os três polos que ainda estiverem fechados; CLOSE fecha os três."""
         bk = self.breaker
         cfg = self.cfg
-        if bk.closed:
+        if bk.any_closed and (bk.closed or trip_coil or bk.moving == "opening"):
             if trip_coil and bk.moving != "opening":
                 bk.moving = "opening"
                 bk.left = cfg.open_ms / 1000.0
@@ -212,6 +238,15 @@ class FieldSim:
         self.breaker.closed = closed
         self.breaker.moving = None
         if not closed and not self.cfg.fault_persistent:
+            self.cfg.fault_type = None
+
+    def force_phases(self, phases, pole: bool | None = None) -> None:
+        """Posição por polo (abertura/fechamento monofásico manual). ``pole`` liga/desliga o modo monofásico."""
+        self.breaker.phases[:] = [bool(x) for x in list(phases)[:3]] + [True] * (3 - len(list(phases)[:3]))
+        if pole is not None:
+            self.breaker.pole = bool(pole)
+        self.breaker.moving = None
+        if not self.breaker.any_closed and not self.cfg.fault_persistent:
             self.cfg.fault_type = None
 
 

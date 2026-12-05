@@ -4,6 +4,15 @@ Versionamento semântico (`MAIOR.MENOR.CORREÇÃO`). A versão fica em `frontend
 (o teste `backend/tests/test_version.py` confere as duas e este arquivo); o histórico mostrado no app (Sobre → Histórico de versões)
 fica em `frontend/src/eclipse/version.ts` e é repetido em `docs/historico-versoes.md`.
 
+## 1.3.0 – 2026-12-05
+
+- Disjuntores: abertura monofásica. O tipo de abertura (Trifásica ou Monofásica) é escolhido no disjuntor do SystemLab e no cartão Disjuntor (campo) do DigitalRelay (751, 311C e 787, por enrolamento); no modo monofásico aparecem os botões para abrir e fechar as fases A, B e C.
+- SystemLab: solver desequilibrado para fase aberta (e para fase aberta com falta): cada disjuntor com polos abertos e fechados vira uma porta série acoplada às redes de sequência 1, 2 e 0; correntes e tensões por fase em cada terminal, nos TCs e TPs e nos relés associados (fase aberta = corrente zero no TC).
+- Os relés enxergam corrente zero na fase aberta; a entrada de estado do disjuntor (52A) vale 1 só com as três fases fechadas. A posição por fase é compartilhada entre o SystemLab e o DigitalRelay (bknet) e entra na exportação da simulação.
+- SystemLab: corrigida a tensão de linha mostrada nos terminais em estudo de falta (estava √3 acima do valor real).
+- Testes: test_breaker_poles.py (backend) e npm test no frontend (solver com fase aberta).
+- Overcurrent: importa os relés do DigitalRelay (751, 787 e 311C) com os ajustes 50/51 do grupo ativo (TC, curva, dial, CT/MR e atrasos), pelo botão ⇩ DigitalRelay; importar de novo atualiza os relés já importados.
+
 ## 1.2.0 – 2026-12-01
 
 - PWA instalável: o Eclipse tem manifest, ícones e service worker (cache do frontend, versão nova sempre buscada na rede e tela "servidor parado" que volta sozinha quando o servidor responde); a simulação continua no servidor local.

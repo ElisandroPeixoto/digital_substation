@@ -20,6 +20,8 @@ export interface Relay {
   ctrn: number
   /** Cor base das curvas do relé (padrão: paleta por posição). */
   color?: string
+  /** Relé importado do DigitalRelay: `<sessão>:<enrolamento>`; importar de novo atualiza este relé em vez de duplicar. */
+  src?: string
   p51: Elem51
   n51: Elem51
   p50: Elem50

@@ -40,13 +40,19 @@ class SharedBreaker:
     status: list[tuple[str, str]] = field(default_factory=list)    # (sid, entrada) que recebem o estado (1 = fechado)
     monitors: list[tuple[str, int]] = field(default_factory=list)  # (sid, enrolamento) que acompanham a posição
     sim: FieldSim = field(default_factory=FieldSim)
-    last_mon: dict[tuple[str, int], bool] = field(default_factory=dict)
+    last_mon: dict[tuple[str, int], tuple] = field(default_factory=dict)
     trip_on: bool = False
     close_on: bool = False
 
     @property
     def closed(self) -> bool:
         return self.sim.breaker.closed
+
+    @property
+    def pos(self) -> tuple:
+        """Posição completa: polos A, B, C e o modo monofásico (o que os monitores adotam)."""
+        b = self.sim.breaker
+        return (*b.phases, b.pole)
 
 
 def simulates_breaker(sess) -> bool:
@@ -92,7 +98,11 @@ class BreakerNet:
                 continue
             bk = self.breakers.get(key) or SharedBreaker(key=key)
             if key not in self.breakers:
-                bk.sim.breaker.closed = bool(it.get("closed", True))
+                ph = it.get("phases")
+                if isinstance(ph, list) and len(ph) == 3:
+                    bk.sim.force_phases([bool(x) for x in ph], bool(it.get("pole")))
+                else:
+                    bk.sim.breaker.closed = bool(it.get("closed", True))
                 bk.sim.cfg.fault_persistent = True
             bk.name = str(it.get("name") or "")[:64]
             bk.trip = _refs(it.get("trip"), "var")
@@ -103,12 +113,17 @@ class BreakerNet:
             new[key] = bk
         self.breakers = new
 
-    def set_position(self, key: str, closed: bool) -> bool:
-        """Manobra pelo diagrama: posição imediata, repassada aos monitores no próximo tick."""
+    def set_position(self, key: str, closed: bool, phases=None, pole: bool | None = None) -> bool:
+        """Manobra pelo diagrama: posição imediata (por polo, se vier ``phases``), repassada aos monitores no próximo tick."""
         bk = self.breakers.get(key)
         if bk is None:
             return False
-        bk.sim.force_position(bool(closed))
+        if isinstance(phases, list) and len(phases) == 3:
+            bk.sim.force_phases([bool(x) for x in phases], pole)
+        else:
+            bk.sim.force_position(bool(closed))
+            if pole is not None:
+                bk.sim.breaker.pole = bool(pole)
         return True
 
     def drop_session(self, sid: str) -> None:
@@ -149,9 +164,9 @@ class BreakerNet:
         # 1) o relé mexeu no próprio disjuntor (bobinas dele, Abrir/Fechar (campo)): o disjuntor compartilhado adota a posição
         for m, _s, f in mons:
             prev = bk.last_mon.get(m)
-            pos = f.breaker.closed
-            if prev is not None and pos != prev and not f.breaker.moving and pos != bk.closed:
-                bk.sim.force_position(pos)
+            pos = (*f.breaker.phases, f.breaker.pole)
+            if prev is not None and pos != prev and not f.breaker.moving and pos != bk.pos:
+                bk.sim.force_phases(pos[:3], pos[3])
                 break
         # 2) fontes de TRIP / CLOSE (só relés com disjuntor simulado)
         def active(refs) -> bool:
@@ -176,9 +191,9 @@ class BreakerNet:
             bk.sim.step_breaker(real_dt * speed, bk.trip_on, bk.close_on)
         # 3) os monitores acompanham (sem interromper um movimento das bobinas do próprio relé)
         for m, _s, f in mons:
-            if not f.breaker.moving and f.breaker.closed != bk.closed and not bk.sim.breaker.moving:
-                f.force_position(bk.closed)
-            bk.last_mon[m] = f.breaker.closed
+            if not f.breaker.moving and (*f.breaker.phases, f.breaker.pole) != bk.pos and not bk.sim.breaker.moving:
+                f.force_phases(bk.pos[:3], bk.pos[3])
+            bk.last_mon[m] = (*f.breaker.phases, f.breaker.pole)
         return [m for m, _s, _f in mons]
 
     def links(self, sid: str, sessions: dict) -> list[dict]:
@@ -195,10 +210,12 @@ class BreakerNet:
         for bk in self.breakers.values():
             for msid, w in bk.monitors:
                 if msid == sid:
-                    res.append({"key": bk.key, "name": bk.name, "winding": w, "closed": bk.closed, "state": bk.sim.breaker.state(),
+                    res.append({"key": bk.key, "name": bk.name, "winding": w, "closed": bk.closed, "phases": list(bk.sim.breaker.phases),
+                                "pole": bk.sim.breaker.pole, "state": bk.sim.breaker.state(),
                                 "trip": refs(bk.trip), "close": refs(bk.close), "status": refs(bk.status), "trip_on": bk.trip_on, "close_on": bk.close_on})
         return res
 
     def status(self) -> list[dict]:
-        return [{"key": bk.key, "closed": bk.closed, "state": bk.sim.breaker.state(), "operations": bk.sim.breaker.open_count,
+        return [{"key": bk.key, "closed": bk.closed, "phases": list(bk.sim.breaker.phases), "pole": bk.sim.breaker.pole,
+                 "state": bk.sim.breaker.state(), "operations": bk.sim.breaker.open_count,
                  "trip": bk.trip_on, "close": bk.close_on} for bk in self.breakers.values()]

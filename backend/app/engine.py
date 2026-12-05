@@ -484,6 +484,14 @@ class RelayEngine:
         TRIP/CLOSE nem saídas, não gera partida do 79 e cancela qualquer comando de abertura/fechamento em curso
         (inclusive religamento pendente), para que o relé não reaja à manobra com uma saída."""
         self.field.force_position(closed)
+        self._after_local_breaker()
+
+    def local_breaker_phases(self, phases, pole: bool | None = None) -> None:
+        """Manobra local por polo (abertura/fechamento monofásico): mesmas regras de ``local_breaker``."""
+        self.field.force_phases(phases, pole)
+        self._after_local_breaker()
+
+    def _after_local_breaker(self) -> None:
         self._rc_request = False
         self.vals["CLOSE"] = 0.0
         self.close_timer = 0.0

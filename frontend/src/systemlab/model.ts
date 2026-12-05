@@ -248,9 +248,14 @@ export const KINDS: Record<Kind, KindInfo> = {
   breaker: {
     label: 'Disjuntor',
     prefix: 'DJ',
-    defaults: { closed: true, dc: false },
+    defaults: { closed: true, dc: false, pole: 0, pa: true, pb: true, pc: true },
     fields: [
       { key: 'closed', label: 'Fechado', type: 'bool' },
+      { key: 'pole', label: 'Tipo de abertura', type: 'select', options: [{ v: 0, l: 'Trifásica' }, { v: 1, l: 'Monofásica (por fase)' }],
+        put: (el, v): Params => (Number(v) === 1 ? { pole: 1, ...bkPatch(bkPhases(el)) } : { pole: 0, closed: bkPhases(el).every(Boolean) }) },
+      { key: 'pa', label: 'Fase A fechada', type: 'bool', when: { key: 'pole', v: 1 }, get: (el) => bkPhases(el)[0], put: (el, v) => bkPatch(setPhase(bkPhases(el), 0, v === true)) },
+      { key: 'pb', label: 'Fase B fechada', type: 'bool', when: { key: 'pole', v: 1 }, get: (el) => bkPhases(el)[1], put: (el, v) => bkPatch(setPhase(bkPhases(el), 1, v === true)) },
+      { key: 'pc', label: 'Fase C fechada', type: 'bool', when: { key: 'pole', v: 1 }, get: (el) => bkPhases(el)[2], put: (el, v) => bkPatch(setPhase(bkPhases(el), 2, v === true)) },
       { key: 'dc', label: 'Circuito CC (desmarcado = CA)', type: 'bool' },
     ],
   },
@@ -412,6 +417,29 @@ export const KINDS: Record<Kind, KindInfo> = {
     ],
   },
 }
+
+/** Disjuntor com abertura monofásica (tipo "Monofásica"): a posição de cada polo fica em pa/pb/pc e `closed` = os três fechados. */
+export const isPoleBk = (el: El): boolean => el.kind === 'breaker' && el.p.pole === 1
+/** Posição dos polos A, B e C do disjuntor (no trifásico, os três seguem `closed`). */
+export function bkPhases(el: El): [boolean, boolean, boolean] {
+  if (isPoleBk(el)) return [el.p.pa !== false, el.p.pb !== false, el.p.pc !== false]
+  const c = el.p.closed !== false
+  return [c, c, c]
+}
+const setPhase = (ph: [boolean, boolean, boolean], i: number, v: boolean): [boolean, boolean, boolean] => ph.map((x, k) => (k === i ? v : x)) as [boolean, boolean, boolean]
+/** Parâmetros que gravam a posição dos polos (mantém `closed` = os três fechados). */
+export const bkPatch = (ph: boolean[]): Params => ({ pa: ph[0], pb: ph[1], pc: ph[2], closed: ph.every(Boolean) })
+/** Disjuntor monofásico com polos abertos E fechados (estudo desequilibrado no solver). */
+export const bkPartial = (el: El): boolean => isPoleBk(el) && bkPhases(el).some(Boolean) && !bkPhases(el).every(Boolean)
+/** Há condução em alguma fase? (disjuntor ou chave: `closed`; disjuntor monofásico: algum polo fechado). */
+export const conducts = (el: El): boolean => (isPoleBk(el) ? bkPhases(el).some(Boolean) : flag(el, 'closed'))
+/** Posição do disjuntor/chave abre-fecha os três polos (`closed` = false quando todos abertos, true quando todos fechados). */
+export function toggleBk(el: El): Params {
+  const all = bkPhases(el).every(Boolean)
+  return isPoleBk(el) ? bkPatch([!all, !all, !all]) : { closed: !flag(el, 'closed') }
+}
+/** Abre ou fecha um só polo (disjuntor monofásico). */
+export const toggleBkPhase = (el: El, i: number): Params => bkPatch(setPhase(bkPhases(el), i, !bkPhases(el)[i]))
 
 export const KIND_ORDER: Kind[] = ['source', 'bus', 'breaker', 'switch', 'transformer', 'transformer3', 'line', 'load', 'battery', 'inverter', 'tp', 'tc', 'fault', 'ied', 'text']
 

@@ -1,3 +1,4 @@
+import type { Relay } from './overcurrent/model'
 import type {
   DnpData,
   MbStatus,
@@ -78,7 +79,11 @@ export const api = {
       .catch(() => undefined)
     return buttonChain
   },
+  /** Ajustes 50/51 do grupo ativo do relé no formato do Overcurrent (importação). */
+  ocRelays: (sid: string) => req<{ relays: Partial<Relay>[]; notes: string[] }>('GET', `/sessions/${sid}/overcurrent`),
   forceBreaker: (sid: string, closed: boolean, winding?: number) => req('POST', `/sessions/${sid}/breaker`, { closed, winding }),
+  /** Abertura monofásica do disjuntor do relé: posição dos polos A, B, C e/ou o modo (trifásico/monofásico). */
+  setBreakerPhases: (sid: string, p: { phases?: boolean[]; pole?: boolean }, winding?: number) => req('POST', `/sessions/${sid}/breaker`, { ...p, winding }),
   bit: (sid: string, name: string, mode: 'set' | 'clear' | 'toggle' | 'pulse' | 'watch') => req('POST', `/sessions/${sid}/bits`, { name, mode }),
   setInput: (sid: string, name: string, value: boolean) => req('POST', `/sessions/${sid}/inputs`, { name, value }),
   sim: (sid: string, patch: Partial<SimConfig>) => req<SimConfig>('POST', `/sessions/${sid}/sim`, { patch }),
@@ -113,7 +118,8 @@ export const api = {
   sessions: () => req<SessionBrief[]>('GET', '/sessions'),
   slBreakers: (breakers: SlBreakerCfg[]) => req<SlBreakerStatus[]>('PUT', '/systemlab/breakers', { breakers }),
   slBreakerStatus: () => req<SlBreakerStatus[]>('GET', '/systemlab/breakers'),
-  slBreakerPosition: (key: string, closed: boolean) => req<unknown>('POST', `/systemlab/breakers/${encodeURIComponent(key)}/position`, { closed }),
+  slBreakerPosition: (key: string, closed: boolean, phases?: boolean[], pole?: boolean) =>
+    req<unknown>('POST', `/systemlab/breakers/${encodeURIComponent(key)}/position`, { closed, phases, pole }),
 
   // SCADA: planilha de mapa (.xlsx/.csv) cruzada com o mapa DNP3 ativo do relé
   async scadaMap(sid: string, file: File): Promise<{

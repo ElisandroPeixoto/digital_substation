@@ -4,9 +4,9 @@ import { api } from '../api'
 import { simTime, usePrefs } from '../prefs'
 import type { SessionBrief, SlBreakerCfg, SlBreakerStatus } from '../types'
 import {
-  BUS_MAX_CELLS, FAULT_TYPES, GRID, KINDS, TP_PHASES, tpPhase, tpTag, KIND_ORDER, busCells, flag, hitRect, isBar, isComm, makeElement, num, rotate, worldPorts,
+  BUS_MAX_CELLS, FAULT_TYPES, bkPartial, bkPatch, bkPhases, conducts, isPoleBk, toggleBk, toggleBkPhase, GRID, KINDS, TP_PHASES, tpPhase, tpTag, KIND_ORDER, busCells, flag, hitRect, isBar, isComm, makeElement, num, rotate, worldPorts,
   type Diagram, type El, type Field, type Kind, type PortRef, DEFAULT_TITLE } from './model'
-import { DEFAULT_FNOM, DEFAULT_SBASE, solve, sourceFreq, type ElResult, type FaultStudy, type Ph, type PhasorSet } from './solver'
+import { DEFAULT_FNOM, DEFAULT_SBASE, solve, sourceFreq, type ElResult, type FaultStudy, type FaultTerm, type Ph, type PhasorSet } from './solver'
 import { ElementSymbol, SymbolShape } from './symbols'
 import { ShortcutEditor, ShortcutPanel } from './Shortcuts'
 import { relayIeds, SignalsEditor, TripCloseEditor } from './EquipIO'
@@ -400,7 +400,7 @@ function valueLinesRaw(el: El, r: ElResult | undefined): string[] {
     case 'load': return r.energized ? [`${fP(r.extra.p)} · ${fQ(r.extra.q)}`, fV({ mag: r.v[0].mag, ang: 0 }, r.kvb?.[0]).replace(/ ∠.*$/, '')] : ['desenergizado']
     case 'breaker':
     case 'switch': {
-      if (!flag(el, 'closed')) return []                                // aberto: o símbolo já mostra o estado
+      if (!conducts(el)) return []                                      // aberto: o símbolo já mostra o estado
       const main = r.extra.dc ? `${fmt(r.extra.idc, 1)} A CC` : r.energized ? `${fIm(r.i[0].mag, r.kvb?.[0])}` : 'desenergizado'
       return r.note ? [main, `⚠ ${r.note}`] : [main]
     }
@@ -532,8 +532,10 @@ export function SystemLabApp() {
   const solBase = useMemo(() => solve(dg.els, dg.wires, run !== 'stopped', false, cfg.sbase, cfg.fnom), [dg, run, cfg.sbase, cfg.fnom])
   // estudo de falta: sempre com as fontes ligadas (permite ver as grandezas antes de rodar); em execução, o diagrama passa a mostrar a falta
   const hasFault = dg.els.some((e) => e.kind === 'fault' && flag(e, 'on'))
-  const study = useMemo(() => (hasFault ? solve(dg.els, dg.wires, true, true, cfg.sbase, cfg.fnom) : null), [dg, hasFault, cfg.sbase, cfg.fnom])
-  const sol = run !== 'stopped' && study?.fault ? study : solBase
+  // disjuntor monofásico com polos abertos e fechados: estudo desequilibrado (fase aberta), com ou sem falta
+  const hasPartial = dg.els.some((e) => e.kind === 'breaker' && bkPartial(e))
+  const study = useMemo(() => (hasFault || hasPartial ? solve(dg.els, dg.wires, true, true, cfg.sbase, cfg.fnom) : null), [dg, hasFault, hasPartial, cfg.sbase, cfg.fnom])
+  const sol = run !== 'stopped' && (study?.fault || study?.terms) ? study : solBase
 
   // relógio da simulação (tempo real × velocidade)
   useEffect(() => {
@@ -674,15 +676,16 @@ export function SystemLabApp() {
       const close = (b.close ?? []).flatMap(ref)
       const status = (b.bkst ?? []).flatMap(ref)
       if (monitors.length || trip.length || close.length || status.length)
-        out.push({ key: String(b.id), name: b.name, closed: flag(b, 'closed'), monitors, trip, close, status })
+        out.push({ key: String(b.id), name: b.name, closed: flag(b, 'closed'), pole: isPoleBk(b), phases: bkPhases(b), monitors, trip, close, status })
     }
     return out
   }, [dg.els, sessions])
-  const bkKey = JSON.stringify(bkCfg.map(({ closed: _c, ...r }) => r))           // a posição não reconfigura (vai por /position)
+  const bkKey = JSON.stringify(bkCfg.map(({ closed: _c, pole: _p, phases: _f, ...r }) => r))   // a posição não reconfigura (vai por /position)
   const bkCfgRef = useRef(bkCfg)
   bkCfgRef.current = bkCfg
   const [bkStatus, setBkStatus] = useState<SlBreakerStatus[]>([])
-  const bkSrv = useRef(new Map<number, { closed: boolean; hold: number }>())     // última posição do backend e janela após manobra local
+  const bkSrv = useRef(new Map<number, { pos: string; hold: number }>())         // última posição (polos + modo) do backend e janela após manobra local
+  const posKey = (ph: boolean[] | undefined, pole: boolean | undefined) => `${(ph ?? [true, true, true]).map((x) => (x ? 1 : 0)).join('')}${pole ? 'm' : 't'}`
   useEffect(() => {
     api.slBreakers(bkCfgRef.current).then(setBkStatus).catch(() => undefined)
   }, [bkKey])
@@ -698,9 +701,12 @@ export function SystemLabApp() {
           const id = Number(b.key)
           const k = bkSrv.current.get(id)
           if (k && now < k.hold) continue
-          bkSrv.current.set(id, { closed: b.closed, hold: 0 })
-          if (k?.closed !== b.closed) {
-            setDgQuiet((d) => ({ ...d, els: d.els.map((e) => (e.id === id && e.kind === 'breaker' && flag(e, 'closed') !== b.closed ? { ...e, p: { ...e.p, closed: b.closed } } : e)) }))
+          const ph = b.phases ?? [b.closed, b.closed, b.closed]
+          const pos = posKey(ph, b.pole)
+          bkSrv.current.set(id, { pos, hold: 0 })
+          if (k?.pos !== pos) {                                                    // o relé (ou o backend) mudou a posição: reflete no diagrama
+            setDgQuiet((d) => ({ ...d, els: d.els.map((e) => (e.id === id && e.kind === 'breaker' && posKey(bkPhases(e), isPoleBk(e)) !== pos
+              ? { ...e, p: { ...e.p, pole: b.pole ? 1 : 0, ...bkPatch(ph) } } : e)) }))
           }
         }
       }).catch(() => undefined)
@@ -711,9 +717,10 @@ export function SystemLabApp() {
     for (const c of bkCfg) {
       const id = Number(c.key)
       const k = bkSrv.current.get(id)
-      if (k && k.closed !== c.closed) {
-        bkSrv.current.set(id, { closed: c.closed, hold: Date.now() + 800 })
-        api.slBreakerPosition(c.key, c.closed).catch(() => undefined)
+      const pos = posKey(c.phases, c.pole)
+      if (k && k.pos !== pos) {
+        bkSrv.current.set(id, { pos, hold: Date.now() + 800 })
+        api.slBreakerPosition(c.key, c.closed, c.phases, c.pole).catch(() => undefined)
       }
     }
   }, [bkCfg])
@@ -754,7 +761,7 @@ export function SystemLabApp() {
     const ids = hover != null && isBk(hover) ? [hover] : sel?.type === 'el' ? sel.ids.filter(isBk) : []
     if (!ids.length) return
     const set = new Set(ids)
-    setDg((d) => ({ ...d, els: d.els.map((e) => (set.has(e.id) ? { ...e, p: { ...e.p, closed: !flag(e, 'closed') } } : e)) }))
+    setDg((d) => ({ ...d, els: d.els.map((e) => (set.has(e.id) ? { ...e, p: { ...e.p, ...toggleBk(e) } } : e)) }))
   }, [sel, hover])
 
   const rotateSel = useCallback(() => {
@@ -1403,7 +1410,8 @@ export function SystemLabApp() {
                     transform={`translate(${el.x} ${el.y}) rotate(${el.rot * 90})`}
                     onPointerDown={(e) => onElDown(e, el)}
                     onDoubleClick={() => {
-                      if (el.kind === 'breaker' || el.kind === 'switch') updateEl(el.id, (x) => ({ ...x, p: { ...x.p, closed: !flag(x, 'closed') } }))
+                      if (el.kind === 'breaker') updateEl(el.id, (x) => ({ ...x, p: { ...x.p, ...toggleBk(x) } }))
+                      else if (el.kind === 'switch') updateEl(el.id, (x) => ({ ...x, p: { ...x.p, closed: !flag(x, 'closed') } }))
                       else if (el.kind === 'text') {                       // duplo clique: edita o texto (use \n na caixa de propriedades para várias linhas)
                         const t = window.prompt('Texto:', (el.text ?? '').replace(/\n/g, ' ↵ '))
                         if (t != null) updateEl(el.id, (x) => ({ ...x, text: t.replace(/ ↵ /g, '\n') }))
@@ -1653,16 +1661,24 @@ export function SystemLabApp() {
             {(selEl.kind === 'breaker' || selEl.kind === 'transformer' || selEl.kind === 'transformer3') && (
               <SignalsEditor el={selEl} ieds={relayIeds(dg.els, sessions)} hints={hints} onChange={(f) => updateEl(selEl.id, f)}
                 closed={selEl.kind === 'breaker' ? flag(selEl, 'closed') : undefined}
+                partial={selEl.kind === 'breaker' ? bkPartial(selEl) : undefined}
                 onFire={(sg, v) => fireSig(selEl.id, sg, v)} />
             )}
             <Results el={selEl} r={selRes} />
-            <FaultPanel el={selEl} study={study?.fault ?? null} hasFault={hasFault} />
+            <FaultPanel el={selEl} study={study?.fault ?? null} hasFault={hasFault} unbal={study?.terms ? { terms: study.terms, warns: study.unbalWarns ?? [] } : null} hasPartial={hasPartial} />
             <div className="sl-actions">
               <h4>Ações</h4>
               <div className="row">
                 {(selEl.kind === 'breaker' || selEl.kind === 'switch') && (
-                  <button className="primary" onClick={() => updateEl(selEl.id, (x) => ({ ...x, p: { ...x.p, closed: !flag(x, 'closed') } }))} title="Abre ou fecha (também por duplo clique no símbolo)"><span className="ic"><SwitchIcon closed={!flag(selEl, 'closed')} /></span><span>{flag(selEl, 'closed') ? 'Abrir' : 'Fechar'}</span></button>
+                  <button className="primary" onClick={() => updateEl(selEl.id, (x) => ({ ...x, p: { ...x.p, ...(x.kind === 'breaker' ? toggleBk(x) : { closed: !flag(x, 'closed') }) } }))}
+                    title={isPoleBk(selEl) ? 'Abre os três polos (ou fecha todos); também por duplo clique no símbolo' : 'Abre ou fecha (também por duplo clique no símbolo)'}>
+                    <span className="ic"><SwitchIcon closed={!flag(selEl, 'closed')} /></span><span>{flag(selEl, 'closed') ? (isPoleBk(selEl) ? 'Abrir as 3 fases' : 'Abrir') : (isPoleBk(selEl) ? 'Fechar as 3 fases' : 'Fechar')}</span></button>
                 )}
+                {isPoleBk(selEl) && (['A', 'B', 'C'] as const).map((ph, i) => (
+                  <button key={ph} onClick={() => updateEl(selEl.id, (x) => ({ ...x, p: { ...x.p, ...toggleBkPhase(x, i) } }))}
+                    title={`${bkPhases(selEl)[i] ? 'Abre' : 'Fecha'} só a fase ${ph} do disjuntor`}>
+                    <span className="ic"><SwitchIcon closed={!bkPhases(selEl)[i]} /></span><span>{bkPhases(selEl)[i] ? `Abrir ${ph}` : `Fechar ${ph}`}</span></button>
+                ))}
                 {selEl.kind === 'tc' && (
                   <button onClick={() => updateEl(selEl.id, (x) => ({ ...x, p: { ...x.p, pol: num(x, 'pol') ? 0 : 1 } }))} title="Troca o lado da marca de polaridade (●) sem mexer no desenho; as correntes enviadas ao relé giram 180°"><span className="ic">⇄</span><span>Inverter polaridade</span></button>
                 )}
@@ -1721,12 +1737,36 @@ const SET_ROWS: { k: keyof PhasorSet; l: string }[] = [
 ]
 
 /** Estudo de falta do elemento selecionado: tensões (fase-neutro) e correntes por fase e por componente de sequência. */
-function FaultPanel({ el, study, hasFault }: { el: El; study: FaultStudy | null; hasFault: boolean }) {
+function FaultPanel({ el, study, hasFault, unbal, hasPartial }: { el: El; study: FaultStudy | null; hasFault: boolean; unbal: { terms: Map<number, FaultTerm[]>; warns: string[] } | null; hasPartial: boolean }) {
   if (el.kind === 'fault' && !hasFault) return <p className="hint">Marque “Falta aplicada” para calcular a falta. Ligue o terminal da falta ao ponto desejado (barramento, terminal de qualquer elemento).</p>
-  if (!hasFault) return null
-  if (!study) return el.kind === 'fault' ? <p className="hint warn">A falta não está ligada a um ponto energizado (verifique a ligação e se há fonte fechada até ele).</p> : null
-  const terms = study.terms.get(el.id)
+  if (!hasFault && !hasPartial) return null
+  if (!study && !unbal) return el.kind === 'fault' ? <p className="hint warn">A falta não está ligada a um ponto energizado (verifique a ligação e se há fonte fechada até ele).</p> : null
+  const terms = (study?.terms ?? unbal?.terms)?.get(el.id)
   if (!terms) return null
+  if (!study) {                                                  // só fase aberta (sem falta aplicada em ponto energizado)
+    const tag = (k: number) => (el.kind === 'bus' || terms.length === 1 ? '' : ` – terminal ${k + 1}`)
+    return (
+      <div className="sl-results">
+        <h4>Fase aberta (cálculo desequilibrado)</h4>
+        {(unbal?.warns ?? []).map((w) => <p key={w} className="hint warn">⚠ {w}</p>)}
+        {terms.map((t, k) => (
+          <table key={k} className="tbl meas">
+            <thead><tr><th>{`Fase / seq.${tag(k)}`}</th><th>{DISP.pu ? 'Tensão (pu, fase-neutro)' : 'Tensão (kV, fase-neutro)'}</th><th>{DISP.pu ? 'Corrente (pu)' : 'Corrente (A)'}</th></tr></thead>
+            <tbody>
+              {SET_ROWS.map((row) => (
+                <tr key={row.k}>
+                  <td>{row.l}</td>
+                  <td className="num">{fV(t.v[row.k], t.kvb, 3, true)}</td>
+                  <td className="num">{el.kind === 'bus' || el.kind === 'tp' ? '–' : fI(t.i[row.k], t.kvb)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ))}
+        <p className="hint">Disjuntor com polo aberto: redes de sequência 1, 2 e 0 acopladas pelo polo (aberto = corrente zero), correntes e tensões por fase em cada terminal. Inversores seguidores mantêm a corrente de antes do evento.</p>
+      </div>
+    )
+  }
   const isF = el.kind === 'fault' && el.id === study.info.elId
   const tag = (k: number) => (el.kind === 'bus' || terms.length === 1 ? '' : ` – terminal ${k + 1}`)
   return (
@@ -1775,7 +1815,7 @@ function iedAnalog(ied: El, model: string, elById: Map<number, El>, sol: ReturnT
   const winding = (tcEl: El | undefined, pre: string) => {
     if (tcEl?.kind !== 'tc') return
     const r = sol.res.get(tcEl.id)
-    const ft = sol.fault?.terms.get(tcEl.id)?.[0]                          // em falta: fasores por fase
+    const ft = sol.terms?.get(tcEl.id)?.[0]                          // em falta: fasores por fase
     // polaridade invertida (marca do lado do terminal 2): a corrente chega ao relé girada de 180°
     const rot = num(tcEl, 'pol') ? 180 : 0
     const wrap = (a: number) => ((((a + rot) + 180) % 360) + 360) % 360 - 180
@@ -1791,7 +1831,7 @@ function iedAnalog(ied: El, model: string, elById: Map<number, El>, sol: ReturnT
   winding(tc2, 'w2')
   winding(tc3, 'w3')
   const rv = tp?.kind === 'tp' ? sol.res.get(tp.id) : undefined
-  const fv = tp?.kind === 'tp' ? sol.fault?.terms.get(tp.id)?.[0] : undefined
+  const fv = tp?.kind === 'tp' ? sol.terms?.get(tp.id)?.[0] : undefined
   if (tp?.kind === 'tp') {
     const mag = rv?.energized ? (rv.v[0].mag * 1000) / Math.sqrt(3) : 0
     const ang = rv?.energized ? rv.v[0].ang : 0

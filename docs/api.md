@@ -38,7 +38,8 @@ Base: `/api` (API do aplicativo **DigitalRelay** do Eclipse; o frontend do Eclip
 | POST | `/sessions/{sid}/sim` | `{patch: {...}}` – fasores injetados **em valores primários** (`ia_mag`, `ia_ang`, `ib_*`, `ic_*`, `va_*`, `vb_*`, `vc_*`: módulo em A / V fase-neutro, ângulo em graus), `freq`, `vdc`, `open_ms`, `close_ms`, `breaker_auto` (simular disjuntor), `bk_trip`/`bk_close` (bits do Relay Word que abrem/fecham o disjuntor, separados por vírgula; vazio = deduzidos; nome desconhecido → 400), `bk_status` (entrada `INxxx` do estado; vazio = a da equação 52A), `analog_on` (liga/desliga a injeção analógica), `lop` (perda de potencial simulada), `halarm`, links… |
 | POST | `/sessions/{sid}/force` | `{name, value}` – força uma variável lógica (SV, SVT, LT, SCnn/SCnnQ, MV, OUT…) em 0/1 (ou número em SC/MV); `value: null` libera. |
 | DELETE | `/sessions/{sid}/force` | Libera todas as variáveis forçadas. |
-| POST | `/sessions/{sid}/breaker` | `{closed}` – move o disjuntor no campo (posição física), qualquer que seja o modo da entrada 52A. |
+| GET | `/sessions/{sid}/overcurrent` | `{relays: [...], notes: [...]}` – ajustes 50/51 do grupo ativo no formato do app Overcurrent (`src`, `name`, `ctr`, `ctrn`, `p51`/`n51` `{on, pickup, curve, td, ct, mr}`, `p50`/`n50` `{on, pickup, delay}`); um relé por enrolamento no SEL-787; `notes` = avisos (níveis não importados etc.). |
+| POST | `/sessions/{sid}/breaker` | `{closed?, phases?, pole?, winding?}` – move o disjuntor no campo (posição física), qualquer que seja o modo da entrada 52A. `phases` = `[A, B, C]` (true = fechado) para a abertura monofásica; `pole` liga/desliga o modo monofásico; sem `phases`, `closed` move os três polos. Corrente zero só nas fases com polo aberto; o estado do disjuntor vira `partial` com polos abertos e fechados. Retorna `{closed, phases, pole}`. |
 | POST / DELETE | `/sessions/{sid}/fault` | `{type: AG\|BG\|CG\|AB\|BC\|CA\|ABC, current?, persistent?}` / elimina a falta. |
 | POST | `/sessions/{sid}/preset` | `{name}` – `normal`, `overload` (carga equilibrada) ou `ag`, `bc`, `abc` (faltas). |
 
@@ -95,9 +96,9 @@ Disjuntores do diagrama compartilhados entre relés (`backend/app/bknet.py`, ava
 | Método | Rota | Descrição |
 |---|---|---|
 | PUT | `/systemlab/breakers` | `{breakers: [{key, name?, closed, monitors: [{sid, winding}], trip: [{sid, var}], close: [{sid, var}], status: [{sid, var}]}]}` (`status` = sinalização Estado do Disjuntor: entradas que recebem a posição) – substitui a configuração (disjuntores existentes mantêm a posição; `closed` só vale para os novos). Retorna o estado. |
-| GET | `/systemlab/breakers` | `[{key, closed, state, operations, trip, close}]` – posição e se há TRIP/CLOSE ativo. |
+| GET | `/systemlab/breakers` | `[{key, closed, phases, pole, state, operations, trip, close}]` – posição e se há TRIP/CLOSE ativo. |
 | GET / POST | `/iec61850/state` | estado completo do projeto IEC 61850 (IEDs editados + originais): exportação e importação geral da simulação |
-| POST | `/systemlab/breakers/{key}/position` | `{closed}` – manobra pelo diagrama, repassada aos monitores. |
+| POST | `/systemlab/breakers/{key}/position` | `{closed, phases?, pole?}` – manobra pelo diagrama (por polo, se vier `phases`), repassada aos monitores. |
 
 No `/sessions/<sid>/panel`, `breaker.systemlab` lista os disjuntores do SystemLab que o relé monitora: `[{key, name, winding, closed, state, trip: [{sid, device, var, own, valid, on}], close: [...], status: [...], trip_on, close_on}]`. Esses disjuntores não são movidos pelas bobinas do próprio relé.
 

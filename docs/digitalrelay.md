@@ -73,7 +73,9 @@ Réplica do frontal do relé (imagem de referência em `assets/relay-front-refer
 **Tela inicial da simulação (mesa de teste):**
 
 - **Disjuntor (campo)** (SEL-751, SEL-311C e SEL-787): a chave **Simular disjuntor** (`breaker_auto`, padrão ligada) decide se há disjuntor simulado.
-  - **Ligada:** estado (aberto/fechado/abrindo/fechando), contador de operações, botões **Abrir (campo)** e **Fechar (campo)**, os
+  - **Ligada:** estado (aberto/fechado/abrindo/fechando/**fase aberta**), contador de operações, botões **Abrir (campo)** e **Fechar (campo)**, o
+    **Tipo de abertura** (*Trifásica* ou *Monofásica (por fase)*; no monofásico, os botões **Abrir/Fechar A, B e C** e o estado de cada polo; no
+    SEL-787, um por enrolamento), os
     **tempos de abertura e de fechamento** (ms; padrão 60 e 100) e as **variáveis do disjuntor**:
     **Variáveis de abertura** (`bk_trip`) e **Variáveis de fechamento** (`bk_close`) — bits do Relay Word separados por vírgula ou espaço
     (ex.: `OUT101, TRIP`) — e **Estado do disjuntor (entrada)** (`bk_status`, uma `INxxx`). Campo vazio = automático: as bobinas deduzidas das

@@ -7,7 +7,30 @@ import { BitsCards } from './BitsCards'
 import { MeasurementCard } from './MeasurementCard'
 import { NumField, Pill, Toggle } from './ui'
 
-const BK_LABEL: Record<string, string> = { closed: 'FECHADO', open: 'ABERTO', opening: 'ABRINDO…', closing: 'FECHANDO…' }
+const BK_LABEL: Record<string, string> = { closed: 'FECHADO', open: 'ABERTO', opening: 'ABRINDO…', closing: 'FECHANDO…', partial: 'FASE ABERTA' }
+
+/** Abertura monofásica: tipo de abertura (trifásica/monofásica) e, no monofásico, abrir e fechar as fases A, B e C. */
+function PoleControls({ phases, pole, onSet }: { phases: boolean[]; pole: boolean; onSet: (p: { phases?: boolean[]; pole?: boolean }) => void }) {
+  const ph = phases.length === 3 ? phases : [true, true, true]
+  return (
+    <div className="row wrap bk-pole">
+      <label className="numfield" title="Trifásica: as três fases abrem e fecham juntas. Monofásica: cada fase (A, B, C) abre e fecha sozinha.">
+        <span>Tipo de abertura</span>
+        <select className="numinput" value={pole ? '1' : '0'}
+          onChange={(e) => (e.target.value === '1' ? onSet({ pole: true }) : onSet({ pole: false, phases: [ph.every(Boolean), ph.every(Boolean), ph.every(Boolean)] }))}>
+          <option value="0">Trifásica</option>
+          <option value="1">Monofásica (por fase)</option>
+        </select>
+      </label>
+      {pole && (['A', 'B', 'C'] as const).map((l, i) => (
+        <span key={l} className="bk-ph">
+          <span className={`bk bk-${ph[i] ? 'closed' : 'open'}`}>{l}: {ph[i] ? 'FECHADA' : 'ABERTA'}</span>
+          <button onClick={() => onSet({ phases: ph.map((x, k) => (k === i ? !x : x)) })}>{ph[i] ? `Abrir ${l}` : `Fechar ${l}`}</button>
+        </span>
+      ))}
+    </div>
+  )
+}
 
 /** Campo de texto que só grava ao sair ou com Enter (o polling não apaga a digitação). Vazio = valor automático. */
 function VarField({ label, value, auto, hint, onCommit }: { label: string; value: string; auto: string; hint: string; onCommit: (v: string) => void }) {
@@ -115,6 +138,7 @@ export function TestBench({ sid, info, data, texts }: Props) {
                   <button onClick={() => run(api.forceBreaker(sid, false, w.n))}>Abrir (campo)</button>
                   <button onClick={() => run(api.forceBreaker(sid, true, w.n))}>Fechar (campo)</button>
                 </div>
+                <PoleControls phases={w.phases ?? [w.closed, w.closed, w.closed]} pole={!!w.pole} onSet={(p) => run(api.setBreakerPhases(sid, p, w.n))} />
                 {sl.length ? (
                   <>
                     {sl.map((l) => <SlLinkCard key={l.key} l={l} w787 />)}
@@ -144,6 +168,8 @@ export function TestBench({ sid, info, data, texts }: Props) {
               <button onClick={() => run(api.forceBreaker(sid, false))}>Abrir (campo)</button>
               <button onClick={() => run(api.forceBreaker(sid, true))}>Fechar (campo)</button>
             </div>
+            <PoleControls phases={data.breaker.phases ?? [data.breaker.closed, data.breaker.closed, data.breaker.closed]} pole={!!data.breaker.pole}
+              onSet={(p) => run(api.setBreakerPhases(sid, p))} />
             {slLinks.map((l) => <SlLinkCard key={l.key} l={l} w787={false} />)}
             <div className="grid2">
               {slLinks.length ? (
