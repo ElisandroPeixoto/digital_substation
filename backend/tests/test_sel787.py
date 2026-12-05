@@ -247,3 +247,19 @@ def test_export_json_includes_edits():
         assert c.post("/api/sessions/import", json={"format": "outro"}).status_code == 400
     finally:
         manager.delete(sess.id)
+
+
+def test_ser_lista_separada_por_espaco_e_por_virgula():
+    """No 787 as listas SER1..SER4 vêm separadas por espaço (751/311C/2440 usam vírgula): as entradas atuadas devem entrar no SER."""
+    eng = make()
+    eng.settings.sections["R"]["SER1"] = "IN301 IN302 87R"
+    eng.settings.sections["R"]["SER2"] = "IN303,IN304 OUT401"                 # mistura dos dois separadores
+    eng._build_ser()
+    assert eng.ser_names == ["IN301", "IN302", "87R", "IN303", "IN304", "OUT401"]
+    run(eng, 0.1)
+    eng.set_input("IN301", True)                                            # ex.: 63T vindo do SystemLab
+    run(eng, 0.1)
+    eng.set_input("IN301", False)
+    run(eng, 0.1)
+    ev = [(e["name"], e["value"]) for e in eng.ser_log if e["name"] == "IN301"]
+    assert ev == [("IN301", 1), ("IN301", 0)]

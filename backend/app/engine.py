@@ -414,7 +414,8 @@ class RelayEngine:
         names: list[str] = []
         for i in range(1, 5):
             raw = self.settings.get("R", f"SER{i}", "")
-            names += [n.strip().upper() for n in raw.split(",") if n.strip()]
+            # a lista pode vir separada por vírgula (751, 311C, 2440) ou por espaço (787)
+            names += [n.upper() for n in re.split(r"[,\s]+", raw) if n]
         seen = set()
         self.ser_names = [n for n in names if not (n in seen or seen.add(n))]
         self.aliases: dict[str, tuple[str, str, str]] = {}

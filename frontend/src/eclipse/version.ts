@@ -14,6 +14,13 @@ export interface VersionEntry { version: string; date: string; notes: string[] }
 /** Histórico de versões (mais recente primeiro), mostrado na página #/about/versoes. */
 export const VERSION_HISTORY: VersionEntry[] = [
   {
+    version: '1.3.1',
+    date: '2026-12-05',
+    notes: [
+      'SEL-787: o SER passa a registrar os eventos. As listas SER1 a SER4 do 787 vêm separadas por espaço e o motor só aceitava vírgula, então nenhum bit (entradas, trips, saídas) era monitorado; agora aceita vírgula ou espaço (751, 311C e 2440 seguem iguais).',
+    ],
+  },
+  {
     version: '1.3.0',
     date: '2026-12-05',
     notes: [

@@ -4,6 +4,10 @@ Versionamento semântico (`MAIOR.MENOR.CORREÇÃO`). A versão fica em `frontend
 (o teste `backend/tests/test_version.py` confere as duas e este arquivo); o histórico mostrado no app (Sobre → Histórico de versões)
 fica em `frontend/src/eclipse/version.ts` e é repetido em `docs/historico-versoes.md`.
 
+## 1.3.1 – 2026-12-05
+
+- SEL-787: o SER passa a registrar os eventos. As listas SER1 a SER4 do 787 vêm separadas por espaço e o motor só aceitava vírgula, então nenhum bit (entradas, trips, saídas) era monitorado; agora aceita vírgula ou espaço (751, 311C e 2440 seguem iguais).
+
 ## 1.3.0 – 2026-12-05
 
 - Disjuntores: abertura monofásica. O tipo de abertura (Trifásica ou Monofásica) é escolhido no disjuntor do SystemLab e no cartão Disjuntor (campo) do DigitalRelay (751, 311C e 787, por enrolamento); no modo monofásico aparecem os botões para abrir e fechar as fases A, B e C.
